@@ -425,6 +425,20 @@ function figSVG(f){
   } catch { return ''; }
 }
 
+/* 按年级限制难度：巩固题、解法、专项卷都只用这个年级学过的知识 */
+const GRADE_SCOPE = {
+  '小学一年级':'100 以内的加减法、认识数、比大小、认识简单图形、认钟表（整时半时）、人民币初步；不用乘除法',
+  '小学二年级':'100 以内加减法（含两位数进退位）、表内乘除法、有余数的除法、万以内数的认识和加减、长度单位（厘米、米）、角的初步认识、时分秒；不用分数、小数、方程',
+  '小学三年级':'万以内加减、多位数乘一位数、两位数乘两位数、除数是一位数的除法、分数的初步认识、长方形正方形周长和面积、时间和年月日；不用方程、负数',
+  '小学四年级':'大数认识、三位数乘两位数、除数是两位数的除法、运算定律和简便运算、小数的意义和加减、角的度量、平行与垂直、三角形四边形；一般不用方程',
+  '小学五年级':'小数乘除、简易方程、多边形面积、分数的意义和性质、分数加减、因数倍数、长方体正方体体积表面积',
+  '小学六年级':'分数乘除、比和比例、百分数、圆的周长面积、圆柱圆锥、负数初步、简单统计',
+};
+function gradeRule(g){
+  g = g || $('#grade').value;
+  const sc = GRADE_SCOPE[g];
+  return `难度要求：题目、解法和讲解都必须符合${g}学生的知识范围和课本进度，只能用${g}已经学过的知识和方法，数字大小、题目长度和用词都要适合${g}学生理解。${sc ? `${g}的主要内容：${sc}。` : '不要用高于这个年级的知识（例如初中不用高中的导数、向量）。'}`;
+}
 const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码块。结构：
 {
  "title": "不超过12字的题目名",
@@ -436,7 +450,7 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
  "studentAnswer": "识别出的学生错误作答或错误结果，看不到则为空字符串",
  "errorType": "从 概念不清/审题偏差/计算失误/方法不当/知识遗漏/步骤不严谨 中选最主要的一个",
  "errorAnalysis": "具体指出错在哪一步、为什么会错（2-4句）",
- "motherProblem": {"name":"母题名称（经典题型名）","statement":"母题的标准题干，用字母表示一般情形","method":"该类题的通用解法或模型","keyIdea":"一句话解题突破口"},
+ "motherProblem": {"name":"母题名称（经典题型名）","statement":"母题的标准题干，用字母表示一般情形（小学一到四年级不要用字母，用一道典型的具体数字例题代替）","method":"该类题的通用解法或模型","keyIdea":"一句话解题突破口"},
  "solution": [{"step":"步骤标题（4-6字）","detail":"这一步的推理与计算","figure":"这一步的图解，没有就写 null"}],
  "answer": "最终答案",
  "pitfalls": ["这类题的易错点，2-3条"],
@@ -457,7 +471,7 @@ async function analyze(){
   if (!state.img && !qtext) { setStatus('先上传错题照片，或输入题目文字', true); return; }
   if (!getSettings().key) { setStatus(errText({ code:'nokey' }), true); openSettings(); return; }
   const grade = $('#grade').value, note = $('#note').value.trim();
-  let prompt = `你正在帮学生整理数学错题本。\n学生年级：${grade}。\n`;
+  let prompt = `你正在帮学生整理数学错题本。\n学生年级：${grade}。\n${gradeRule(grade)}解题过程要用这个年级学生能看懂的方法。\n`;
   if (state.img) prompt += `附图是学生拍下的一道数学错题，可能包含学生的错误作答和老师批改痕迹。\n`;
   if (qtext) prompt += `题目文字：${qtext}\n`;
   if (note) prompt += `学生补充说明：${note}\n`;
@@ -476,7 +490,7 @@ async function analyze(){
     if (!Array.isArray(a.solution)) a.solution = [];
     a.practice = null;
     if (!Array.isArray(a.knowledgePoints)) a.knowledgePoints = [];
-    a.grade = a.grade || grade;
+    a.grade = grade;
     state.current = a;
     state.currentImg = state.img ? scale(state.img, 1100).toDataURL('image/jpeg', .75) : null;
     tabSel.cur = 'diag';
@@ -506,8 +520,9 @@ $('#go').addEventListener('click', analyze);
 $('#stop').addEventListener('click', () => ctrl && ctrl.abort());
 
 async function regenPractice(item){
-  const prompt = `根据下面这道错题和它的母题，重新出 2 道新的同类巩固题（与已有的题不同），第1道难度与原题相当，第2道略提高。每道题自己验算，保证答案正确。
-年级：${item.grade}
+  const prompt = `根据下面这道错题和它的母题，重新出 2 道新的同类巩固题（与已有的题不同），第1道难度与原题相当，第2道略提高（但仍不能超出本年级的知识范围）。每道题自己验算，保证答案正确。
+年级：${item.grade || $('#grade').value}
+${gradeRule(item.grade || $('#grade').value)}
 原题：${item.question}
 母题：${item.motherProblem?.name}——${item.motherProblem?.statement}
 通法：${item.motherProblem?.method}
@@ -781,7 +796,7 @@ async function detect(){
       $('#eprog').textContent = `正在${verb}${pg}…`;
       renderExam();
       const url = scale(exam.pages[i].img, 2000).toDataURL('image/jpeg', .85);
-      const raw = await callLLM((grading ? GRADE : DETECT) + `\n学生年级：${$('#grade').value}。`, url, {
+      const raw = await callLLM((grading ? GRADE : DETECT) + `\n学生年级：${$('#grade').value}。判断对错时按这个年级的要求和方法来演算。`, url, {
         signal: exam.ctrl.signal, think: grading ? 'enabled' : undefined,
         onText: (t, th) => { $('#eprog').textContent = `正在${verb}${pg}…（${t ? '已写出 ' + t.length + ' 字' : th ? '逐题演算中 ' + th + ' 字' : '读图中'}）`; } });
       const j = parseJSON(raw);
@@ -922,7 +937,7 @@ elist.addEventListener('click', e => {
 
 async function analyzeExamItem(f, signal){
   const grade = $('#grade').value;
-  let prompt = `你正在帮学生整理数学错题本。\n学生年级：${grade}。\n`;
+  let prompt = `你正在帮学生整理数学错题本。\n学生年级：${grade}。\n${gradeRule(grade)}解题过程要用这个年级学生能看懂的方法。\n`;
   prompt += f.crop ? `附图是这道错题的局部截图。\n` : `附图是一整页试卷，只分析其中的第 ${f.no} 题，其他题不要管。\n`;
   if (f.question) prompt += `题目文字（已识别，若与图片不符以图片为准）：${f.question}\n`;
   if (f.studentAnswer) prompt += `学生原作答：${f.studentAnswer}\n`;
@@ -933,7 +948,7 @@ async function analyzeExamItem(f, signal){
   if (!a || a.error) throw { code:'unreadable', message: a?.error || '没有识别到这道题' };
   if (!Array.isArray(a.solution)) a.solution = [];
   if (!Array.isArray(a.knowledgePoints)) a.knowledgePoints = [];
-  a.grade = a.grade || grade;
+  a.grade = grade;
   return a;
 }
 async function runExam(){
@@ -1108,7 +1123,8 @@ async function genDrill(){
     const rel = state.items.filter(i => (i.knowledgePoints || []).includes(p) || i.topic === p).slice(0, 4);
     return `- ${p}${rel.length ? '（学生在这类题上的问题：' + rel.map(i => `${i.errorType}，${i.summary}`).join('；') + '）' : ''}`;
   }).join('\n');
-  const prompt = `为一名${$('#grade').value}学生出一套数学专项巩固卷。针对以下薄弱知识点，每个知识点出 ${per} 道题，由易到难，前面是“基础”、后面是“提高”，题型贴近国内课本和考试，要能针对学生的错因：
+  const prompt = `为一名${$('#grade').value}学生出一套数学专项巩固卷。针对以下薄弱知识点，每个知识点出 ${per} 道题，由易到难，前面是“基础”、后面是“提高”，题型贴近国内课本和考试，要能针对学生的错因。${gradeRule()}
+薄弱知识点：
 ${ctx}
 
 每道题都要自己完整验算，保证题目条件自洽、答案正确。
