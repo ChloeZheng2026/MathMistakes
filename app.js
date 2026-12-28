@@ -1,3 +1,15 @@
+/* 版本检查：网页缓存了旧文件时自动换成新版 */
+const APP_VER = '20261228k';
+(async () => {
+  try {
+    const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/app\.js\?v=([\w.-]+)/);
+    if (m && m[1] !== APP_VER && !sessionStorage.getItem('cuoti-upd-' + m[1])) {
+      sessionStorage.setItem('cuoti-upd-' + m[1], '1');
+      location.replace(location.pathname + '?v=' + m[1] + location.hash);
+    }
+  } catch {}
+})();
 (() => {
 const $ = s => document.querySelector(s);
 const ERR_TYPES = ['概念不清','审题偏差','计算失误','方法不当','知识遗漏','步骤不严谨'];
@@ -191,7 +203,7 @@ function sheetHTML(a, o = {}){
     <div class="sheet-head"><h3>${esc(a.title || '错题分析')}</h3>
       <div class="meta">${status}<span>${esc(a.grade || '')}</span><span>·</span><span>${esc(a.topic || '')}</span>${kp}</div></div>
     <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
-      ${o.image ? (usePhoto({ ...a, image: o.image }) ? `<img class="qimg" src="${o.image}" alt="题目配图">` : `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>`) : ''}</div></div>
+      ${o.image ? (usePhoto({ ...a, image: o.image }) ? `<img class="qimg" src="${a.imageClean || o.image}" alt="题目配图">` : `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>`) : ''}</div></div>
     <div class="sumline"><span class="qlabel">归纳</span><div class="body">${tx(a.summary)}</div></div>
     <div class="stabs" role="tablist">${TABS.map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === cur}">${l}${k === 'prac' && a.practice == null ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
     ${TABS.map(([k]) => `<div class="tpanel body" data-panel="${k}" ${k === cur ? '' : 'hidden'}>${panels[k]}</div>`).join('')}
@@ -702,7 +714,7 @@ function buildQuestions(items, o){
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
     h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
-      ${a.image && (o.photo || usePhoto(a)) ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
+      ${a.image && (o.photo || usePhoto(a)) ? `<img src="${o.clean && a.imageClean ? a.imageClean : a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
   });
   const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
   if (prac.length) {
@@ -740,6 +752,55 @@ function buildAnswers(items, o){
   return h;
 }
 const qText = a => (a.figure || a.image) ? String(a.question || '').replace(/【含图】[^【]*$/, '').trim() : (a.question || '');
+/* ---------- 扫描效果：背景变白、去阴影、去掉红笔蓝笔 ---------- */
+function loadURL(u){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; }); }
+async function cleanScan(url){
+  try {
+    const img = await loadURL(url);
+    const m = Math.min(1, 1400 / Math.max(img.width, img.height));
+    const w = Math.round(img.width * m), h = Math.round(img.height * m);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+    const id = g.getImageData(0, 0, w, h), d = id.data, n = w * h;
+    const L = new Float32Array(n); let colored = 0;
+    for (let i = 0, k = 0; k < n; i += 4, k++) {
+      const r = d[i], gg = d[i+1], b = d[i+2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      L[k] = .299 * r + .587 * gg + .114 * b;
+      if (mx - mn > 70 && mx > 90) colored++;
+    }
+    // 背景亮度：分块取最亮值，再平滑
+    const B = 16, bw = Math.ceil(w / B), bh = Math.ceil(h / B), bg = new Float32Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      let v = 0; for (let y = by * B; y < Math.min(h, by * B + B); y++) for (let x = bx * B; x < Math.min(w, bx * B + B); x++) { const l = L[y * w + x]; if (l > v) v = l; }
+      bg[by * bw + bx] = v;
+    }
+    const bg2 = new Float32Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      let s2 = 0, c2 = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const yy = by + dy, xx = bx + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) { s2 += bg[yy * bw + xx]; c2++; } }
+      bg2[by * bw + bx] = Math.max(60, s2 / c2);
+    }
+    const dropInk = colored / n < 0.12; // 黑白印刷的卷子才去彩色笔迹，彩色印刷的不动
+    for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k++) {
+      const i = k * 4, fx = Math.min(bw - 1, x / B), fy = Math.min(bh - 1, y / B);
+      const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(bw - 1, x0 + 1), y1 = Math.min(bh - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      const bgv = (bg2[y0 * bw + x0] * (1 - ax) + bg2[y0 * bw + x1] * ax) * (1 - ay) + (bg2[y1 * bw + x0] * (1 - ax) + bg2[y1 * bw + x1] * ax) * ay;
+      let v = L[k] / bgv * 255;
+      const r = d[i], gg = d[i+1], b = d[i+2], sat = Math.max(r, gg, b) - Math.min(r, gg, b);
+      if (dropInk && sat > 45) v = 255;
+      v = v >= 215 ? 255 : v <= 70 ? 0 : (v - 70) / 145 * 255;
+      d[i] = d[i+1] = d[i+2] = v;
+    }
+    g.putImageData(id, 0, 0);
+    return c.toDataURL('image/jpeg', .85);
+  } catch { return null; }
+}
+/* 给还没处理过的照片补做扫描效果（只存在本机） */
+async function ensureClean(items){
+  let did = false;
+  for (const it of items) if (it.image && !it.imageClean) { const u = await cleanScan(it.image); if (u) { it.imageClean = u; did = true; if (idbOK) idb.put(it).catch(() => {}); } }
+  return did;
+}
+
 const FIG_HINT = /含图|如图|下图|图中|看图|图上/;
 const needFig = a => !a.figure && !a.figNone && FIG_HINT.test(a.question || '');
 const REDRAW = `下面是一道数学题${'${img}'}。请把这道题的配图重新画出来。
@@ -773,7 +834,7 @@ document.addEventListener('click', async e => {
   b2.innerHTML = rest; b2.insertAdjacentHTML('afterbegin', `<p class="status ${err ? 'err' : 'ok'}" style="margin:0 0 6px">${err ? '有的没画成：' + esc(err) : `画好了 ${ok} 道`}${need.length - ok > 0 && !err ? `，另外 ${need.length - ok} 道模型认为不需要图` : ''}。</p>`);
   if (!printItems().some(needFig)) setTimeout(() => { if (!figBusy) $('#pfigBox').hidden = true; }, 4000);
 });
-const popts = () => ({ photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
+const popts = () => ({ clean: $('#optClean').checked, photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
   const drill = getDrill();
   if (printSrc === 'drill' && !drill) printSrc = 'items';
@@ -797,12 +858,15 @@ function renderPrint(){
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
   const items = printItems(), o = popts();
   renderFigBox(items);
+  if (o.clean && items.some(i => i.image && !i.imageClean)) ensureClean(items).then(d => { if (d && state.view === 'print') renderPrint(); });
   const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? buildQuestions(items, o) : buildAnswers(items, o);
   return typeset(pv);
 }
 document.querySelectorAll('#psrc [data-src]').forEach(b => b.addEventListener('click', () => { printSrc = b.dataset.src; renderPrint(); }));
 document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener('click', () => { paperTab = b.dataset.paper; renderPrint(); }));
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
+$('#optClean').checked = lsGet('cuoti-clean') !== '0';
+$('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
 $('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.map(i => i.id)); renderPrint(); });
 $('#selNone').addEventListener('click', () => { state.printSel = new Set(); renderPrint(); });
@@ -812,6 +876,49 @@ $('#doPrint').addEventListener('click', async () => {
   $('#printRoot').innerHTML = $('#preview').innerHTML;
   window.print();
 });
+
+/* ---------- 导出 PDF ---------- */
+function loadScript(src){ return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('加载 PDF 工具失败，检查 pdf-tools.js 是否上传了')); document.head.append(sc); }); }
+async function exportPDF(){
+  const btn = $('#doPdf'), old = btn.textContent; btn.disabled = true; btn.textContent = '正在生成 PDF…';
+  let host;
+  try {
+    await renderPrint();
+    if (!window.jspdf || !window.html2canvas) await loadScript('pdf-tools.js?v=1');
+    const { jsPDF } = window.jspdf;
+    const PW = 700; host = document.createElement('div'); host.className = 'pdoc';
+    host.style.cssText = `position:fixed;left:-${PW * 3}px;top:0;width:${PW}px;background:#fff;padding:0`;
+    host.innerHTML = $('#preview').innerHTML; document.body.append(host);
+    await new Promise(r => setTimeout(r, 50));
+    // 图形的样式写进 SVG 本身，否则截图时线条会丢
+    host.querySelectorAll('svg.fig, svg.fig *').forEach(e => {
+      const cs = getComputedStyle(e);
+      ['fill','fill-opacity','stroke','stroke-width','stroke-dasharray','opacity','font-size','font-family','font-style','font-weight','color'].forEach(k => { const v = cs.getPropertyValue(k); if (v) e.style.setProperty(k, v); });
+    });
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const MX = 14, MT = 15, W = 210 - MX * 2, BOT = 297 - 15, k = W / PW;
+    let y = MT, n = 0; const els = [...host.children];
+    for (const el of els) {
+      n++; btn.textContent = `正在生成 PDF…${Math.round(n / els.length * 100)}%`;
+      const cs = getComputedStyle(el), mt = parseFloat(cs.marginTop) * k, mb = parseFloat(cs.marginBottom) * k;
+      const c = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true });
+      if (!c.width || !c.height) continue;
+      { const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), d = im.data; // 接近白色的底纹清成纯白
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 236 && d[i+1] > 236 && d[i+2] > 236) d[i] = d[i+1] = d[i+2] = 255; g.putImageData(im, 0, 0); }
+      let w = W, h = c.height / c.width * W * (el.offsetWidth / PW);
+      w = W * (el.offsetWidth / PW);
+      if (h > BOT - MT) { const f = (BOT - MT) / h; h *= f; w *= f; }
+      const nx = el.classList.contains('part') && el.nextElementSibling ? Math.min(BOT - MT, el.nextElementSibling.offsetHeight * k) : 0; // 大标题和下一题不分开
+      if (y + mt + h + nx > BOT && y > MT) { doc.addPage(); y = MT; } else y += (y > MT ? mt : 0);
+      doc.addImage(c.toDataURL('image/jpeg', .92), 'JPEG', MX, y, w, h);
+      y += h + mb;
+    }
+    const isQ = printSrc === 'drill' ? paperTab === 'q' : paperTab === 'q';
+    doc.save(`${isQ ? '数学练习卷' : '参考答案'}_${fmtDate(Date.now())}.pdf`);
+  } catch (e) { alert('导出失败：' + (e.message || e)); }
+  finally { host && host.remove(); btn.disabled = false; btn.textContent = old; }
+}
+$('#doPdf').addEventListener('click', exportPDF);
 
 /* ---------- 试卷改错 ---------- */
 const exam = { pages: [], found: [], detecting: false, running: false, ctrl: null, mode: ['pick','grade','mark'].includes(lsGet('cuoti-emode')) ? lsGet('cuoti-emode') : 'pick', rightOpen: false };
@@ -1153,6 +1260,7 @@ async function runExam(){
         try { a.practice = await regenPractice(a); } catch { a.practice = []; }
         const pg = exam.pages[f.page], solo = pg && exam.found.filter(x => x.page === f.page).length === 1;
         const obj = { ...a, image: f.crop || (solo ? scale(pg.img, 1100).toDataURL('image/jpeg', .75) : null), source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false, profileId: pid };
+        if (obj.image) obj.imageClean = await cleanScan(obj.image) || undefined;
         await store.add(obj); f.savedId = obj.id;
         f.status = 'done';
       } catch (err) {

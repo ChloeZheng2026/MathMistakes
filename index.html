@@ -462,6 +462,7 @@ dialog{overflow:auto}
         <span class="lbl">练习卷</span>
         <div class="opts">
           <label><input type="checkbox" id="optSpace" checked> 每题下面留作答空间</label>
+          <label><input type="checkbox" id="optClean" checked> 题目照片做扫描处理（背景变白，去掉红笔、蓝笔痕迹）</label>
           <label id="optPhotoRow"><input type="checkbox" id="optPhoto"> 附上原题照片（照片里可能有当时的错误作答）</label>
         </div>
         <span class="lbl">答案卷</span>
@@ -470,6 +471,7 @@ dialog{overflow:auto}
         </div>
         <div class="row mt">
           <button class="btn blue" id="doPrint">打印练习卷</button>
+          <button class="btn" id="doPdf">导出 PDF</button>
         </div>
         <p class="hint">先打印练习卷给孩子做，做完切到“答案卷”再打印一份校对。纸张选 A4；要 PDF 就把打印机选成“另存为 PDF”。</p>
       </div>
@@ -566,6 +568,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261228j"></script>
+<script src="app.js?v=20261228k"></script>
 </body>
 </html>
