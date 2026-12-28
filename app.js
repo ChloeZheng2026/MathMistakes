@@ -812,12 +812,32 @@ $('#epages').addEventListener('click', e => {
   renderExamPages(); renderExam();
 });
 
+function autoCrop(pi, b){
+  try {
+    if (!Array.isArray(b) || b.length !== 4) return null;
+    let [x1, y1, x2, y2] = b.map(Number);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+    if (Math.max(x1, y1, x2, y2) <= 1.001) { x1 *= 1000; y1 *= 1000; x2 *= 1000; y2 *= 1000; }
+    if (x2 < x1) [x1, x2] = [x2, x1]; if (y2 < y1) [y1, y2] = [y2, y1];
+    if (x2 - x1 < 30 || y2 - y1 < 30 || x2 > 1010 || y2 > 1010) return null;
+    const img = exam.pages[pi].img, W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    const px = 25, py = 25; // 四周多留一点
+    const sx = Math.max(0, (x1 - px) / 1000 * W), sy = Math.max(0, (y1 - py) / 1000 * H);
+    const sw = Math.min(W, (x2 + px) / 1000 * W) - sx, sh = Math.min(H, (y2 + py) / 1000 * H) - sy;
+    const m = Math.min(1, 1400 / Math.max(sw, sh));
+    const c = document.createElement('canvas'); c.width = Math.round(sw * m); c.height = Math.round(sh * m);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .82);
+  } catch { return null; }
+}
 const DETECT = `这是学生做过、已经批改或自己标记过的一页数学试卷/作业。
 请找出这一页里所有【被标记为做错】的题：被笔圈出来的、打了叉（×）的、扣了分的、旁边写了订正的。没有任何标记的题不要列出，做对（打勾）的题也不要列出。
 只输出一个 JSON 对象，不要其他文字：
 {"wrong":[{"no":"题号，如 7 或 12(2)","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生原来写的答案或错误结果，看不清就写空字符串","mark":"标记方式：圈/叉/扣分/订正/其他"}]}
 要求：
 - 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。
 - 如果这一页没有任何做错的标记，输出 {"wrong":[]}。`;
@@ -833,6 +853,7 @@ const GRADE = `这是学生做完的一页数学试卷/作业，还没有批改�
 - 没有作答的题判 wrong，reason 写“未作答”。
 - 不确定的宁可判 unsure，不要硬判。
 - 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
 
@@ -842,6 +863,7 @@ const LIST = `这是学生拍的一道或几道数学题（可能是整页试卷
 {"items":[{"no":"题号，没有题号就按顺序写 1、2、3","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），没写或看不清就写空字符串","mark":"如果这题有批改标记（打叉、圈、扣分）就写“叉”“圈”“扣分”，没有就写空字符串"}]}
 要求：
 - 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
 const EMODE = {
@@ -879,13 +901,13 @@ async function detect(manual){
       if (grading) {
         for (const w of (j.items || [])) {
           const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
-          found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '',
-            correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: null, status: '' });
+          found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '',
+            correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox), status: '' });
         }
       } else if (picking) {
-        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: !!w.mark, crop: null, status: '', listed: true });
+        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: !!w.mark, crop: autoCrop(i, w.figBox), status: '', listed: true });
       } else {
-        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: null, status: '' });
+        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox), status: '' });
       }
     }
     exam.found = found.sort((a, b) => a.page - b.page);
@@ -932,7 +954,7 @@ function ecardHTML(f){
         <label class="lbl">学生作答（可选）</label><input type="text" data-f="studentAnswer" value="${esc(f.studentAnswer)}"></details>`}
       <div class="row" style="margin-top:6px">
         ${f.crop ? `<img class="ecrop" src="${f.crop}" alt="配图">` : ''}
-        ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '重新框选' : '框选这道题的图'}</button>`}
+        ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '截得不对？重新框选' : '框选这道题的图'}</button>`}
         ${f.status === 'err' ? `<span class="status err" style="margin:0">${esc(f.err || '')}</span><button class="btn sm" data-act="retry">重试</button>` : ''}
         ${f.status === 'done' && f.savedId ? `<button class="btn sm blue" data-act="view">${f.showSheet ? '收起分析' : '查看分析'}</button>` : ''}
       </div>
