@@ -57,6 +57,7 @@ const dlg = $('#setDlg');
 function openSettings(){
   const s = getSettings(); $('#sUrl').value = s.url; $('#sKey').value = s.key; $('#sModel').value = s.model; $('#sThink').value = s.think;
   $('#sStatus').textContent = ''; $('#bStatus').textContent = '';
+  renderUsage();
   const g = ghCfg(); $('#ghRepo').value = g.repo; $('#ghToken').value = g.token; $('#ghAuto').checked = g.auto !== false; renderGhStatus();
   dlg.showModal ? dlg.showModal() : dlg.setAttribute('open','');
 }
@@ -280,6 +281,7 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
     messages: [{ role:'system', content:'你是严谨、耐心的中国中小学数学老师。严格按用户要求的格式输出。' }, { role:'user', content }] };
   const th = opt.think || s.think;
   if (th && th !== 'none' && !opt.noThink) body.thinking = { type: th };
+  if (stream && !opt.noUsageOpt) body.stream_options = { include_usage: true };
   let r;
   try {
     r = await fetch(s.url, { method:'POST', signal: opt.signal,
@@ -292,11 +294,12 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
     const t = await r.text().catch(() => ''); let m = '';
     try { const j = JSON.parse(t); m = j.error?.message || j.message || ''; } catch {}
     if (r.status === 400 && body.thinking && /thinking/i.test(m + t)) return callLLM(prompt, imageDataUrl, { ...opt, noThink: true });
+    if (r.status === 400 && body.stream_options && /stream_options|include_usage/i.test(m + t)) return callLLM(prompt, imageDataUrl, { ...opt, noUsageOpt: true });
     throw { code:'http', status: r.status, message: m || t.slice(0, 200) };
   }
-  if (!stream) { const j = await r.json(); return j.choices?.[0]?.message?.content || ''; }
+  if (!stream) { const j = await r.json(); recordUsage(j.usage, s.model); return j.choices?.[0]?.message?.content || ''; }
   const reader = r.body.getReader(), dec = new TextDecoder();
-  let buf = '', text = '', think = 0;
+  let buf = '', text = '', think = 0, usage = null;
   try {
     for (;;) {
       const { value, done } = await reader.read(); if (done) break;
@@ -307,16 +310,44 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
         if (!line.startsWith('data:')) continue;
         const d = line.slice(5).trim(); if (!d || d === '[DONE]') continue;
         try {
-          const j = JSON.parse(d); const dl = j.choices?.[0]?.delta || {};
+          const j = JSON.parse(d); if (j.usage) usage = j.usage; const dl = j.choices?.[0]?.delta || {};
           if (dl.content) text += dl.content;
           if (dl.reasoning_content) think += dl.reasoning_content.length;
           opt.onText && opt.onText(text, think);
         } catch {}
       }
     }
-  } catch (err) { if (err.name === 'AbortError') throw { code:'aborted' }; throw err; }
+  } catch (err) { recordUsage(usage, s.model, text, think); if (err.name === 'AbortError') throw { code:'aborted' }; throw err; }
+  recordUsage(usage, s.model, text, think);
   return text;
 }
+/* ---------- 用量：记下每次调用的 token，按设置里的单价估算花费 ---------- */
+const USAGE_DEF_PRICE = { in: 3, out: 15 };
+function getUsage(){ try { return { days: {}, price: { ...USAGE_DEF_PRICE }, ...JSON.parse(lsGet('cuoti-usage') || '{}') }; } catch { return { days: {}, price: { ...USAGE_DEF_PRICE } }; } }
+function recordUsage(u, model, text, think){
+  const g = getUsage(), d = fmtDate(Date.now()), day = g.days[d] || { in: 0, out: 0, calls: 0, est: 0 };
+  let i = u?.prompt_tokens, o = u?.completion_tokens;
+  if (i == null || o == null) { i = 0; o = Math.round(((text || '').length + (think || 0)) * 0.8); day.est = 1; }  // 接口没返回用量时，按输出字数粗略估算
+  day.in += i; day.out += o; day.calls++; g.days[d] = day;
+  const keys = Object.keys(g.days).sort(); while (keys.length > 400) delete g.days[keys.shift()];
+  lsSet('cuoti-usage', JSON.stringify(g)); if ($('#setDlg').open) renderUsage();
+}
+const yuan = (g, x) => (x.in * g.price.in + x.out * g.price.out) / 1e6;
+const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(2) + ' 百万' : n >= 1e4 ? (n / 1e4).toFixed(1) + ' 万' : String(n);
+function renderUsage(){
+  const el = $('#usageBox'); if (!el) return;
+  const g = getUsage(), today = fmtDate(Date.now()), mon = today.slice(0, 7);
+  const sum = f => Object.entries(g.days).filter(([k]) => f(k)).reduce((a, [, v]) => ({ in: a.in + v.in, out: a.out + v.out, calls: a.calls + v.calls, est: a.est || v.est }), { in: 0, out: 0, calls: 0, est: 0 });
+  const row = (label, x) => `<tr><th>${label}</th><td>${x.calls}</td><td>${fmtTok(x.in)}</td><td>${fmtTok(x.out)}</td><td>${(v => v < 1 ? (v * 100).toFixed(1) + ' 分' : '¥' + v.toFixed(2))(yuan(g, x))}</td></tr>`;
+  const T = sum(k => k === today), M = sum(k => k.startsWith(mon)), A = sum(() => true);
+  const last = Object.keys(g.days).sort().slice(-7).reverse();
+  el.innerHTML = `<table class="utab"><thead><tr><th></th><th>次数</th><th>输入</th><th>输出</th><th>约</th></tr></thead><tbody>
+    ${row('今天', T)}${row('本月', M)}${row('全部', A)}</tbody></table>
+    ${last.length ? `<details class="howto2"><summary>最近 7 天</summary><table class="utab">${last.map(k => row(k.slice(5), g.days[k])).join('')}</table></details>` : ''}
+    ${A.est ? '<p class="hint">部分调用接口没有返回用量，是按字数估的。</p>' : ''}`;
+  $('#upIn').value = g.price.in; $('#upOut').value = g.price.out;
+}
+function saveUsagePrice(){ const g = getUsage(); g.price = { in: Math.max(0, +$('#upIn').value || 0), out: Math.max(0, +$('#upOut').value || 0) }; lsSet('cuoti-usage', JSON.stringify(g)); renderUsage(); }
 /* LaTeX in JSON: fix single backslashes that the model forgot to double */
 /* 模型常把 LaTeX 的 \frac 写成单反斜杠，JSON 会把它当成转义。这里把 LaTeX 命令补成双反斜杠，
    但 \n（换行）、\t 等真正的 JSON 转义保持不动，免得题目里出现“\nA.”这种字 */
@@ -1466,6 +1497,9 @@ $('#ghNow').addEventListener('click', async () => {
 
 function alertBar(msg){ const d = document.createElement('div'); d.className = 'setbar'; d.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:50;max-width:600px;margin:0 auto;box-shadow:0 4px 18px rgba(0,0,0,.15)';
   d.innerHTML = `<span>${esc(msg)}</span><button class="btn sm" type="button">知道了</button>`; d.querySelector('button').onclick = () => d.remove(); document.body.append(d); }
+['#upIn','#upOut'].forEach(sel => $(sel).addEventListener('change', saveUsagePrice));
+$('#upReset').addEventListener('click', () => { const b = $('#upReset'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = '确定清零？'; setTimeout(() => { b.dataset.armed = ''; b.textContent = '清零'; }, 3000); return; }
+  const g = getUsage(); g.days = {}; lsSet('cuoti-usage', JSON.stringify(g)); b.dataset.armed = ''; b.textContent = '清零'; renderUsage(); });
 /* ---------- boot ---------- */
 (async () => {
   syncGrade(); renderProfileBtn(); setEMode(exam.mode);

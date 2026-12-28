@@ -319,6 +319,12 @@ dialog{overflow:auto}
 #edrop>div{font-size:13px}
 #edrop b{font-size:14px;font-weight:500}
 .edone{background:var(--green-soft);border:1px solid var(--green);color:var(--ink);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+
+.utab{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin-top:4px}
+.utab th,.utab td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right}
+.utab th:first-child{text-align:left;font-weight:500}
+.utab thead th{color:var(--muted);font-weight:500}
+.unum{width:70px;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
 #printRoot{display:none}
 @media print{
   body{background:#fff!important;background-image:none!important}
@@ -546,9 +552,19 @@ dialog{overflow:auto}
       <span class="hint" style="margin:0">填好后先测试，成功再点上面的“保存”</span>
     </div>
     <div class="status" id="sStatus" role="status"></div>
+    <hr>
+    <h3 class="sub3">用量</h3>
+    <p class="hint" style="margin-top:0">记录这台设备调用豆包的 token 数，按下面的单价估算花费。实际扣费以火山方舟账单为准。</p>
+    <div id="usageBox"></div>
+    <div class="row" style="margin-top:8px;font-size:13px;align-items:center">
+      <span class="hint" style="margin:0">单价（元/百万 token）输入</span><input type="number" id="upIn" min="0" step="0.1" class="unum">
+      <span class="hint" style="margin:0">输出</span><input type="number" id="upOut" min="0" step="0.1" class="unum">
+      <button class="btn sm ghost" type="button" id="upReset">清零</button>
+    </div>
+    <p class="hint">默认是 Seed 2.1 Turbo 的价格（输入 3、输出 15）。换了模型就在这里改成对应的单价。</p>
   </form>
 </dialog>
 
-<script src="app.js?v=20261228d"></script>
+<script src="app.js?v=20261228e"></script>
 </body>
 </html>
