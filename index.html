@@ -311,6 +311,14 @@ dialog{overflow:auto}
 .howto2 summary{cursor:pointer;color:var(--blue);font-size:13px}
 .howto2 ol{padding-left:1.3em;font-size:13px;display:grid;gap:4px}
 .iconbtn.gear.warn{color:var(--red);border-color:var(--red)}
+
+.scanrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.scanbtn{position:relative;padding:12px 8px;font-size:16px}
+.scanbtn input{position:absolute;opacity:0;width:1px;height:1px}
+#edrop{display:grid}
+#edrop>div{font-size:13px}
+#edrop b{font-size:14px;font-weight:500}
+.edone{background:var(--green-soft);border:1px solid var(--green);color:var(--ink);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 #printRoot{display:none}
 @media print{
   body{background:#fff!important;background-image:none!important}
@@ -396,16 +404,21 @@ dialog{overflow:auto}
       <div class="panel">
         <div class="seg" id="emode"><button data-mode="pick" aria-pressed="true">我来选错题</button><button data-mode="grade" aria-pressed="false">帮我批改</button><button data-mode="mark" aria-pressed="false">已标好错题</button></div>
         <p class="hint" id="emodeHint" style="margin:6px 0 12px"></p>
-        <label class="drop" id="edrop" style="min-height:130px">
-          <input type="file" id="efile" accept="image/*" multiple>
-          <div><b>拍照或选择图片</b>一道题或一整页都行，可以多张一起选<br><span id="edropTip">先把错题圈出来或打叉</span></div>
+        <div class="scanrow">
+          <label class="btn primary scanbtn"><input type="file" id="ecam" accept="image/*" capture="environment">📷 拍照扫描</label>
+          <label class="btn scanbtn"><input type="file" id="efile" accept="image/*" multiple>🖼️ 相册选图</label>
+        </div>
+        <label class="drop" id="edrop" style="min-height:90px">
+          <div><b>也可以把图片拖到这里、或粘贴截图</b><span id="edropTip">尽量拍正、光线均匀</span></div>
         </label>
+        <label class="chk"><input type="checkbox" id="eauto" checked> 拍完自动识别，不用再点按钮</label>
         <div class="epages" id="epages"></div>
         <label class="lbl" for="egrade" hidden>年级</label>
         <select id="egrade" hidden aria-hidden="true" tabindex="-1"></select>
         <div class="row mt">
           <button class="btn primary" id="edetect" disabled>找出错题</button>
           <button class="btn" id="estop" hidden>取消</button>
+          <button class="btn ghost" id="eclear" hidden>清空，扫下一张</button>
         </div>
         <div class="hint" id="eprog"></div>
         <div class="status" id="estatus" role="status"></div>
@@ -536,6 +549,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261228c"></script>
+<script src="app.js?v=20261228d"></script>
 </body>
 </html>

@@ -746,7 +746,9 @@ $('#doPrint').addEventListener('click', async () => {
 const exam = { pages: [], found: [], detecting: false, running: false, ctrl: null, mode: ['pick','grade','mark'].includes(lsGet('cuoti-emode')) ? lsGet('cuoti-emode') : 'pick', rightOpen: false };
 const pageLabel = n => exam.pages.length > 1 ? `第${n+1}页 ` : '';
 function setEStatus(msg, err){ const s = $('#estatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); }
+function clearExam(){ if (exam.detecting || exam.running) return; exam.pages = []; exam.found = []; exam.batchDone = false; setEStatus(''); renderExamPages(); renderExam(); }
 async function addExamFiles(files){
+  if (exam.batchDone && !exam.detecting && !exam.running) clearExam();   // 上一批已经全部加入错题集，新拍的照片从头开始
   for (const f of files) {
     if (!f.type.startsWith('image/')) continue;
     try {
@@ -755,14 +757,19 @@ async function addExamFiles(files){
     } catch { setEStatus('有一张图片打不开，换成 JPG 或 PNG 再试', true); }
   }
   renderExamPages();
+  if ($('#eauto').checked && exam.pages.some(p => !p.scanned)) detect();
 }
 function renderExamPages(){
   $('#epages').innerHTML = exam.pages.map((p, i) => `
     <figure class="epage"><img src="${p.thumb}" alt="试卷第${i+1}页"><figcaption>第 ${i+1} 页</figcaption>
     <button class="x" data-del="${i}" aria-label="删除第${i+1}页" ${exam.detecting || exam.running ? 'disabled' : ''}>×</button></figure>`).join('');
   $('#edetect').disabled = !exam.pages.length || exam.detecting || exam.running;
+  $('#eclear').hidden = !(exam.pages.length || exam.found.length) || exam.detecting || exam.running;
 }
 $('#efile').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
+$('#ecam').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
+$('#eclear').addEventListener('click', clearExam);
+{ const a = lsGet('cuoti-eauto'); if (a !== null) $('#eauto').checked = a === '1'; $('#eauto').addEventListener('change', e => lsSet('cuoti-eauto', e.target.checked ? '1' : '0')); }
 const edrop = $('#edrop');
 edrop.addEventListener('dragover', e => { e.preventDefault(); edrop.classList.add('over'); });
 edrop.addEventListener('dragleave', () => edrop.classList.remove('over'));
@@ -818,15 +825,18 @@ function setEMode(m){
 }
 document.querySelectorAll('#emode [data-mode]').forEach(b => b.addEventListener('click', () => { if (!exam.detecting && !exam.running) setEMode(b.dataset.mode); }));
 
-async function detect(){
-  if (!exam.pages.length) return;
+async function detect(manual){
+  if (!exam.pages.length || exam.detecting) return;
+  // 手动点按钮且没有新照片：整批重新识别（已经加入错题集的保留）
+  if (manual && exam.pages.every(p => p.scanned)) { exam.pages.forEach(p => p.scanned = false); exam.found = exam.found.filter(f => f.status === 'done'); }
   if (!getSettings().key) { setEStatus(errText({ code:'nokey' }), true); openSettings(); return; }
   const grading = exam.mode === 'grade', picking = exam.mode === 'pick';
-  exam.detecting = true; exam.ctrl = new AbortController(); exam.found = []; renderExamPages();
+  exam.detecting = true; exam.batchDone = false; exam.ctrl = new AbortController(); renderExamPages();
   $('#estop').hidden = false; setEStatus('');
-  const found = [], verb = grading ? '批改' : '识别';
+  const found = exam.found, verb = grading ? '批改' : '识别';
   try {
     for (let i = 0; i < exam.pages.length; i++) {
+      if (exam.pages[i].scanned) continue;
       const pg = exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷';
       $('#eprog').textContent = `正在${verb}${pg}…`;
       renderExam();
@@ -834,7 +844,7 @@ async function detect(){
       const raw = await callLLM((grading ? GRADE : picking ? LIST : DETECT) + `\n学生年级：${$('#grade').value}。判断对错时按这个年级的要求和方法来演算。`, url, {
         signal: exam.ctrl.signal, think: grading ? 'enabled' : undefined,
         onText: (t, th) => { $('#eprog').textContent = `正在${verb}${pg}…（${t ? '已写出 ' + t.length + ' 字' : th ? '逐题演算中 ' + th + ' 字' : '读图中'}）`; } });
-      const j = parseJSON(raw);
+      const j = parseJSON(raw); exam.pages[i].scanned = true;
       if (grading) {
         for (const w of (j.items || [])) {
           const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
@@ -847,7 +857,7 @@ async function detect(){
         for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: null, status: '' });
       }
     }
-    exam.found = found;
+    exam.found = found.sort((a, b) => a.page - b.page);
     if (grading) {
       const c = k => found.filter(f => f.verdict === k).length;
       setEStatus(found.length ? `批改完成：共 ${found.length} 题，判对 ${c('right')}，判错 ${c('wrong')}，拿不准 ${c('unsure')}。请核对判错和拿不准的题。` : '没认出题目，换一张更清楚的照片试试。', !found.length);
@@ -857,16 +867,17 @@ async function detect(){
       setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
     }
   } catch (err) {
-    if (found.length) exam.found = found;
     setEStatus(errText(err), true);
   } finally {
     exam.detecting = false; exam.ctrl = null; $('#estop').hidden = true; $('#eprog').textContent = '';
     renderExamPages(); renderExam();
+    if ($('#eauto').checked && exam.pages.some(p => !p.scanned) && !exam.stopScan) setTimeout(detect, 300);   // 识别中又拍了新照片
+    exam.stopScan = false;
     if (exam.found.length && matchMedia('(max-width:820px)').matches) $('#elist').scrollIntoView({ behavior:'smooth', block:'start' });
   }
 }
-$('#edetect').addEventListener('click', detect);
-$('#estop').addEventListener('click', () => exam.ctrl && exam.ctrl.abort());
+$('#edetect').addEventListener('click', () => detect(true));
+$('#estop').addEventListener('click', () => { exam.stopScan = true; exam.ctrl && exam.ctrl.abort(); });
 
 const STAT_TXT = { queue:'排队中', ana:'分析中…', prac:'出巩固题…', done:'已加入错题集', err:'失败' };
 const VERDICT = { right:['ok','✓ 判对'], wrong:['err','✗ 判错'], unsure:['todo','? 拿不准'] };
@@ -944,7 +955,8 @@ function renderExam(){
   const rights = hasV ? exam.found.filter(f => !main.includes(f)) : [];
   const c = k => exam.found.filter(f => f.verdict === k).length;
   const listed = exam.found.some(f => f.listed);
-  el.innerHTML = `<div class="ehead"><b>${hasV ? `共 ${exam.found.length} 题：<span class="tok">对 ${c('right')}</span> · <span class="terr">错 ${c('wrong')}</span> · <span class="tun">拿不准 ${c('unsure')}</span>` : listed ? `识别到 ${exam.found.length} 道题，勾选做错的` : `识别到 ${exam.found.length} 道错题`}</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
+  const banner = exam.batchDone ? `<div class="edone"><span>✓ 这一批的 ${done} 道错题都加入错题集了。下面可以点「查看分析」。</span><span class="row"><button class="btn sm primary" data-act="next">清空，扫下一张</button><button class="btn sm" data-act="gobook">去错题集</button></span></div>` : '';
+  el.innerHTML = banner + `<div class="ehead"><b>${hasV ? `共 ${exam.found.length} 题：<span class="tok">对 ${c('right')}</span> · <span class="terr">错 ${c('wrong')}</span> · <span class="tun">拿不准 ${c('unsure')}</span>` : listed ? `识别到 ${exam.found.length} 道题，勾选做错的` : `识别到 ${exam.found.length} 道错题`}</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
     main.map(ecardHTML).join('') +
     (rights.length ? `<details class="eright" ${exam.rightOpen ? 'open' : ''}><summary>判对的 ${rights.length} 道（点开核对，判错了就勾上）</summary>${rights.map(ecardHTML).join('')}</details>` : '') +
     eadd + `
@@ -987,6 +999,7 @@ elist.addEventListener('click', e => {
   if (act === 'gobook') setView('book');
   if (act === 'goweak') setView('weak');
   if (act === 'view' && f) { f.showSheet = !f.showSheet; renderExam(); }
+  if (act === 'next') { clearExam(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
 });
 
 async function analyzeExamItem(f, signal){
@@ -1037,6 +1050,8 @@ async function runExam(){
   queue.forEach(f => { if (f.status === 'queue') f.status = ''; });
   exam.running = false; exam.ctrl = null; renderExam(); renderExamPages();
   const n = queue.filter(f => f.status === 'done').length;
+  exam.batchDone = n > 0 && !queue.some(f => f.status !== 'done') && !exam.found.some(f => f.sel && f.status !== 'done');
+  renderExam();
   setEStatus(`已把 ${n} 道题加入错题集${queue.some(f => f.status === 'err') ? '，有题目失败了，可以点“重试”' : ''}。`, queue.some(f => f.status === 'err'));
 }
 
