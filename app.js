@@ -151,13 +151,13 @@ const TABS = [['diag','错因'],['mother','母题'],['sol','解法'],['prac','�
 function sheetHTML(a, o = {}){
   const key = o.key || 'cur', cur = tabSel[key] || 'diag';
   const kp = (a.knowledgePoints || []).map(k => `<span class="chip">${esc(k)}</span>`).join('');
-  const steps = (a.solution || []).map(s => `<li><div><b>${tx(s.step)}</b>${tx(s.detail)}</div></li>`).join('');
+  const steps = (a.solution || []).map(s => `<li><div><b>${tx(s.step)}</b>${tx(s.detail)}${figSVG(s.figure)}</div></li>`).join('');
   const pits = (a.pitfalls || []).map(p => `<li>${tx(p)}</li>`).join('');
   let prac;
   if (a.practice == null) prac = `<div class="pwait"><span class="pen sm"></span>正在出 2 道同类题，可以先看错因和解法…</div>`;
   else if (!a.practice.length) prac = `<p class="status err">${esc(a.practiceErr || '还没有巩固题')}</p>${key === 'cur' ? '<button class="btn sm" data-act="retryprac">重新出题</button>' : ''}`;
   else prac = `<div class="prac">${a.practice.map((p,i) => `
-    <div class="pq"><div class="t">巩固 ${i+1}${i ? ' · 提高' : ' · 同难度'}</div><div>${tx(p.question)}</div>
+    <div class="pq"><div class="t">巩固 ${i+1}${i ? ' · 提高' : ' · 同难度'}</div><div>${tx(p.question)}</div>${figSVG(p.figure)}
       <details><summary>看答案与解析</summary><div class="sol"><p>答案：<span class="ans">${tx(p.answer)}</span></p><p>${tx(p.solution)}</p></div></details></div>`).join('')}</div>`;
   const m = a.motherProblem || {};
   const status = o.item ? (o.item.mastered ? '<span class="chip ok">已掌握</span>' : '<span class="chip todo">未掌握</span>') : '';
@@ -175,7 +175,7 @@ function sheetHTML(a, o = {}){
     ${o.banner ? `<div class="banner">${o.banner}</div>` : ''}
     <div class="sheet-head"><h3>${esc(a.title || '错题分析')}</h3>
       <div class="meta">${status}<span>${esc(a.grade || '')}</span><span>·</span><span>${esc(a.topic || '')}</span>${kp}</div></div>
-    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(a.question)}</p>
+    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(a.question)}</p>${figSVG(a.figure)}
       ${o.image ? `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>` : ''}</div></div>
     <div class="sumline"><span class="qlabel">归纳</span><div class="body">${tx(a.summary)}</div></div>
     <div class="stabs" role="tablist">${TABS.map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === cur}">${l}${k === 'prac' && a.practice == null ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
@@ -328,6 +328,99 @@ function errText(err){
   return '出错了：' + (err?.message || c || err);
 }
 
+/* ---------- 图形：模型给出坐标，页面自己画成线条图 ---------- */
+const FIG_SPEC = `【图形格式】figure 是一个 JSON 对象，用数学坐标（y 轴向上）描述图形，页面会据此画成线条图。可用字段（不需要的省略）：
+- axes：有坐标系时才写，如 {"x":[-1,5],"y":[-1,4],"ticks":1,"grid":false}，ticks 是刻度间隔
+- points：点，如 [{"id":"A","x":0,"y":0},{"id":"P","x":2,"y":1,"hidden":true}]；默认在点旁写 id，可用 "label" 改写；hidden 为 true 表示只用来定位，不画点不写字
+- segments：线段，如 [["A","B"],{"from":"B","to":"C","dash":true}]
+- polygons：多边形（浅色填充），如 [["A","B","C"]]
+- circles：圆，如 [{"center":"O","r":2}] 或 [{"center":"O","through":"A"}]
+- curves：函数图像，用足够密的点（至少 15 个），如 [{"pts":[[-1,1],[0,0],[1,1],[2,4]],"label":"y=x²"}]
+- angles：角标记，如 [{"at":"B","from":"A","to":"C","label":"60°"}]，直角用 {"at":"C","from":"B","to":"A","right":true}
+- labels：额外文字，如 [{"x":2,"y":-0.6,"text":"4 cm"}]
+- 数轴：axes 写 {"x":[-3,4],"ticks":1,"numberline":true}，点放在 y=0；空心点加 "open":true，表示范围的线段加 "hl":true
+- 强调：任何线段、圆、曲线、角、点、多边形、文字都可以加 "hl":true，会画成红色，用来标出这一步新加的辅助线、要用的角或关键量
+画图规则：坐标必须满足题目条件（直角、相等、平行、中点、在圆上、函数解析式等），先算好再写；只画题目本身给出的图，不画解题用的辅助线；图里的文字只用普通字符（如 60°、3 cm、y=x²），不要用 LaTeX；JSON 里不要写注释。`;
+
+function figSVG(f){
+  if (!f || typeof f !== 'object') return '';
+  try {
+    const P = {};
+    for (const p of (f.points || [])) if (p && isFinite(p.x) && isFinite(p.y)) P[p.id ?? p.label] = { ...p, x: +p.x, y: +p.y };
+    const get = k => typeof k === 'string' ? P[k] : Array.isArray(k) && k.length === 2 ? { x: +k[0], y: +k[1] } : k && isFinite(k.x) ? { x: +k.x, y: +k.y } : null;
+    const xs = [], ys = [], add = (x, y) => { if (isFinite(x) && isFinite(y)) { xs.push(+x); ys.push(+y); } };
+    Object.values(P).forEach(p => add(p.x, p.y));
+    (f.curves || []).forEach(c => (c.pts || []).forEach(q => add(q[0], q[1])));
+    const circ = (f.circles || []).map(c => { const o = get(c.center); if (!o) return null; const t = get(c.through); const r = c.r ? +c.r : t ? Math.hypot(t.x - o.x, t.y - o.y) : 0; if (!(r > 0)) return null; add(o.x - r, o.y - r); add(o.x + r, o.y + r); return { o, r, hl: c.hl, dash: c.dash }; }).filter(Boolean);
+    const ax = f.axes;
+    const NL = ax && ax.numberline;
+    if (ax) { if (ax.x) { add(+ax.x[0], 0); add(+ax.x[1], 0); } if (ax.y && !NL) { add(0, +ax.y[0]); add(0, +ax.y[1]); } if (NL) { add(+ax.x?.[0] || 0, -0.6); add(+ax.x?.[0] || 0, 0.6); } }
+    const H = o => o && !Array.isArray(o) && o.hl ? ' fg-hl' : '';
+    (f.labels || []).forEach(l => add(l.x, l.y));
+    if (xs.length < 2) return '';
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const sx = (maxX - minX) || 1, sy = (maxY - minY) || 1;
+    const k = Math.min(260 / sx, 200 / sy, 50), pad = 24;
+    const w = Math.round(sx * k + pad * 2), h = Math.round(sy * k + pad * 2);
+    const X = x => +(pad + (x - minX) * k).toFixed(1), Y = y => +(pad + (maxY - y) * k).toFixed(1);
+    const T = (x, y, s, cls = '', anchor = 'middle') => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" class="${cls}">${esc(s)}</text>`;
+    let g = '';
+    if (ax) {
+      const step = +ax.ticks > 0 ? +ax.ticks : (Math.max(sx, sy) > 12 ? 2 : 1);
+      if (ax.grid) {
+        for (let v = Math.ceil(minX / step) * step; v <= maxX + 1e-9; v += step) g += `<line x1="${X(v)}" y1="${Y(minY)}" x2="${X(v)}" y2="${Y(maxY)}" class="fg-grid"/>`;
+        for (let v = Math.ceil(minY / step) * step; v <= maxY + 1e-9; v += step) g += `<line x1="${X(minX)}" y1="${Y(v)}" x2="${X(maxX)}" y2="${Y(v)}" class="fg-grid"/>`;
+      }
+      const showNum = sx / step <= 16 && (NL || sy / step <= 16);
+      if (NL) {
+        g += `<line x1="${X(minX) - 8}" y1="${Y(0)}" x2="${X(maxX) + 12}" y2="${Y(0)}" class="fg-ax" marker-end="url(#fgArrow)"/>`;
+        for (let v = Math.ceil(minX / step) * step; v <= maxX + 1e-9; v += step) { g += `<line x1="${X(v)}" y1="${Y(0) - 4}" x2="${X(v)}" y2="${Y(0)}" class="fg-ax"/>`; if (showNum) g += T(X(v), Y(0) + 12, String(+v.toFixed(2)), 'fg-n'); }
+      } else if (minY <= 0 && maxY >= 0) {
+        g += `<line x1="${X(minX) - 8}" y1="${Y(0)}" x2="${X(maxX) + 12}" y2="${Y(0)}" class="fg-ax" marker-end="url(#fgArrow)"/>` + T(X(maxX) + 16, Y(0) + 10, 'x', 'fg-it');
+        for (let v = Math.ceil(minX / step) * step; v <= maxX + 1e-9; v += step) if (Math.abs(v) > 1e-9) { g += `<line x1="${X(v)}" y1="${Y(0) - 3}" x2="${X(v)}" y2="${Y(0) + 3}" class="fg-ax"/>`; if (showNum) g += T(X(v), Y(0) + 11, String(+v.toFixed(2)), 'fg-n'); }
+      }
+      if (!NL && minX <= 0 && maxX >= 0) {
+        g += `<line x1="${X(0)}" y1="${Y(minY) + 8}" x2="${X(0)}" y2="${Y(maxY) - 12}" class="fg-ax" marker-end="url(#fgArrow)"/>` + T(X(0) + 10, Y(maxY) - 14, 'y', 'fg-it');
+        for (let v = Math.ceil(minY / step) * step; v <= maxY + 1e-9; v += step) if (Math.abs(v) > 1e-9) { g += `<line x1="${X(0) - 3}" y1="${Y(v)}" x2="${X(0) + 3}" y2="${Y(v)}" class="fg-ax"/>`; if (showNum) g += T(X(0) - 6, Y(v), String(+v.toFixed(2)), 'fg-n', 'end'); }
+        if (minY <= 0 && maxY >= 0) g += T(X(0) - 8, Y(0) + 10, 'O', 'fg-it');
+      }
+    }
+    for (const pg of (f.polygons || [])) { const pts = (Array.isArray(pg) ? pg : pg.pts || []).map(get).filter(Boolean); if (pts.length > 2) g += `<polygon points="${pts.map(p => X(p.x) + ',' + Y(p.y)).join(' ')}" class="fg-poly${H(pg) ? ' fg-hlfill' : ''}"/>`; }
+    for (const c of circ) g += `<circle cx="${X(c.o.x)}" cy="${Y(c.o.y)}" r="${(c.r * k).toFixed(1)}" class="fg-ln${c.hl ? ' fg-hl' : ''}${c.dash ? ' fg-dash' : ''}"/>`;
+    for (const c of (f.curves || [])) {
+      const pts = (c.pts || []).filter(q => isFinite(q[0]) && isFinite(q[1]));
+      if (pts.length < 2) continue;
+      g += `<polyline points="${pts.map(q => X(+q[0]) + ',' + Y(+q[1])).join(' ')}" class="fg-ln${c.dash ? ' fg-dash' : ''}${H(c)}"/>`;
+      if (c.label) { const q = pts[pts.length - 1]; g += T(X(+q[0]) + 4, Y(+q[1]) - 10, c.label, 'fg-t', 'end'); }
+    }
+    for (const s of (f.segments || [])) {
+      const a = get(Array.isArray(s) ? s[0] : s.from), b = get(Array.isArray(s) ? s[1] : s.to);
+      if (a && b) g += `<line x1="${X(a.x)}" y1="${Y(a.y)}" x2="${X(b.x)}" y2="${Y(b.y)}" class="fg-ln${!Array.isArray(s) && s.dash ? ' fg-dash' : ''}${H(s)}"/>`;
+    }
+    for (const an of (f.angles || [])) {
+      const V = get(an.at), A = get(an.from), C = get(an.to); if (!V || !A || !C) continue;
+      const vx = X(V.x), vy = Y(V.y);
+      const u = p => { const dx = X(p.x) - vx, dy = Y(p.y) - vy, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+      const [ax1, ay1] = u(A), [cx1, cy1] = u(C);
+      if (an.right) { const r = 9; g += `<polyline points="${vx + ax1 * r},${vy + ay1 * r} ${vx + (ax1 + cx1) * r},${vy + (ay1 + cy1) * r} ${vx + cx1 * r},${vy + cy1 * r}" class="fg-thin${H(an)}"/>`; continue; }
+      const r = 15, a1 = Math.atan2(ay1, ax1), a2 = Math.atan2(cy1, cx1);
+      let d = a2 - a1; while (d <= -Math.PI) d += 2 * Math.PI; while (d > Math.PI) d -= 2 * Math.PI;
+      g += `<path d="M${(vx + r * Math.cos(a1)).toFixed(1)},${(vy + r * Math.sin(a1)).toFixed(1)} A${r},${r} 0 0 ${d > 0 ? 1 : 0} ${(vx + r * Math.cos(a2)).toFixed(1)},${(vy + r * Math.sin(a2)).toFixed(1)}" class="fg-thin${H(an)}"/>`;
+      if (an.label) { const m = a1 + d / 2; g += T(vx + 27 * Math.cos(m), vy + 27 * Math.sin(m), an.label, 'fg-t' + H(an)); }
+    }
+    const vis = Object.values(P).filter(p => !p.hidden);
+    const cx = vis.reduce((s, p) => s + p.x, 0) / (vis.length || 1), cy = vis.reduce((s, p) => s + p.y, 0) / (vis.length || 1);
+    const POS = { n:[0,-1], s:[0,1], e:[1,0], w:[-1,0], ne:[.7,-.7], nw:[-.7,-.7], se:[.7,.7], sw:[-.7,.7] };
+    for (const p of vis) {
+      g += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.open ? 3.2 : 2.3}" class="${p.open ? 'fg-open' : 'fg-pt'}${H(p)}"/>`;
+      let [dx, dy] = POS[p.pos] || (() => { const ex = p.x - cx, ey = -(p.y - cy), l = Math.hypot(ex, ey); return l < 1e-6 ? [.7, -.7] : [ex / l, ey / l]; })();
+      const lab = p.label ?? p.id; if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), 'fg-it' + H(p));
+    }
+    for (const l of (f.labels || [])) if (isFinite(l.x) && isFinite(l.y) && l.text) g += T(X(+l.x), Y(+l.y), l.text, 'fg-t' + H(l));
+    return `<svg class="fig" viewBox="-10 -10 ${w + 20} ${h + 20}" width="${w + 20}" role="img" aria-label="题目图形"><defs><marker id="fgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>${g}</svg>`;
+  } catch { return ''; }
+}
+
 const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码块。结构：
 {
  "title": "不超过12字的题目名",
@@ -335,11 +428,12 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
  "topic": "所属章节，如 一元二次方程",
  "knowledgePoints": ["考查的知识点，2-4个"],
  "question": "完整誊写原题（含小问），数学式用 $...$ 包裹的 LaTeX",
+ "figure": "原题带几何图形、坐标系或函数图像时，按下面【图形格式】重画成对象；没有图形写 null",
  "studentAnswer": "识别出的学生错误作答或错误结果，看不到则为空字符串",
  "errorType": "从 概念不清/审题偏差/计算失误/方法不当/知识遗漏/步骤不严谨 中选最主要的一个",
  "errorAnalysis": "具体指出错在哪一步、为什么会错（2-4句）",
  "motherProblem": {"name":"母题名称（经典题型名）","statement":"母题的标准题干，用字母表示一般情形","method":"该类题的通用解法或模型","keyIdea":"一句话解题突破口"},
- "solution": [{"step":"步骤标题（4-6字）","detail":"这一步的推理与计算"}],
+ "solution": [{"step":"步骤标题（4-6字）","detail":"这一步的推理与计算","figure":"这一步的图解，没有就写 null"}],
  "answer": "最终答案",
  "pitfalls": ["这类题的易错点，2-3条"],
  "summary": "一句话归纳：遇到什么特征，就用什么方法"
@@ -347,9 +441,12 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
 要求：
 - 用简体中文，面向学生，语气清楚直接。
 - 解题过程简洁规范，步骤 2-5 步，每步一两句话。
+- 图解：几何题、函数与图像题、行程/工程等适合画图的应用题、不等式（数轴），在关键的 1-3 步给 figure，画出这一步要用的图：沿用原图的坐标，把这一步新加的辅助线、用到的角或线段、求出的量用 "hl":true 标红；纯代数计算的步骤 figure 写 null。
 - 所有数学式都写成 LaTeX 并用 $ 包裹；JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。
 - 如果图片里有多道题，只分析被批改为错误的那一道（或第一道）。
-- 如果无法识别出数学题，只输出 {"error":"原因"}。`;
+- 如果无法识别出数学题，只输出 {"error":"原因"}。
+
+${FIG_SPEC}`;
 
 async function analyze(){
   const qtext = $('#qtext').value.trim();
@@ -412,7 +509,9 @@ async function regenPractice(item){
 通法：${item.motherProblem?.method}
 ${(item.practice||[]).length ? '已有巩固题（不要重复）：' + item.practice.map(p => p.question).join(' | ') : ''}
 易错原因：${item.errorType}——${item.errorAnalysis}
-只输出 JSON 数组，不要其他文字：[{"question":"","answer":"","solution":""},{"question":"","answer":"","solution":""}]。数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。`;
+只输出 JSON 数组，不要其他文字：[{"question":"","answer":"","solution":"","figure":null},{"question":"","answer":"","solution":"","figure":null}]。数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
+需要看图才能做的题（几何、坐标系、函数图像）必须给 figure，图要和题目条件完全一致；不需要图的题 figure 写 null。
+${FIG_SPEC}`;
   const arr = parseJSON(await callLLM(prompt, null));
   if (!Array.isArray(arr) || arr.length < 1) throw new Error('没有生成新题');
   return arr.slice(0,2);
@@ -497,7 +596,7 @@ function drillQ(d, o){
   let n = 0;
   drillGroups(d).forEach((g, gi) => {
     h += `<h3 class="part">${CN[gi] || gi+1}、${esc(g.kp)}</h3>`;
-    g.qs.forEach(q => { n++; h += `<div class="pi q"><div class="qn">${n}.</div><div class="qb"><p>${tx(q.question)}${q.level ? `<span class="from">（${esc(q.level)}）</span>` : ''}</p>${o.space ? '<div class="lines"></div>' : ''}</div></div>`; });
+    g.qs.forEach(q => { n++; h += `<div class="pi q"><div class="qn">${n}.</div><div class="qb"><p>${tx(q.question)}${q.level ? `<span class="from">（${esc(q.level)}）</span>` : ''}</p>${figSVG(q.figure)}${o.space ? '<div class="lines"></div>' : ''}</div></div>`; });
   });
   return h;
 }
@@ -520,14 +619,14 @@ function buildQuestions(items, o){
   let h = headHTML('数学错题练习', items, false);
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
-    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(a.question)}</p>
+    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(a.question)}</p>${figSVG(a.figure)}
       ${o.photo && a.image ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
   });
   const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
   if (prac.length) {
     h += `<h3 class="part">二、巩固练习</h3>`;
     prac.forEach((x, k) => {
-      h += `<div class="pi q"><div class="qn">${k+1}.</div><div class="qb"><p>${tx(x.p.question)}<span class="from">（错题 ${x.from} 同类）</span></p>${o.space ? '<div class="lines"></div>' : ''}</div></div>`;
+      h += `<div class="pi q"><div class="qn">${k+1}.</div><div class="qb"><p>${tx(x.p.question)}<span class="from">（错题 ${x.from} 同类）</span></p>${figSVG(x.p.figure)}${o.space ? '<div class="lines"></div>' : ''}</div></div>`;
     });
   }
   return h;
@@ -544,7 +643,7 @@ function buildAnswers(items, o){
     if (o.detail) {
       h += `<div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
       <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
-      <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}</li>`).join('')}</ol></div></div>
+      <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}${figSVG(s.figure)}</li>`).join('')}</ol></div></div>
       <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div>`;
     }
     h += `</div></div>`;
@@ -959,7 +1058,7 @@ function renderWeak(){
     </div>
     <div class="status" id="dstatus" role="status"></div>
     ${drill ? `<div class="drillprev"><b>${esc(drill.title)}</b><span class="hint">　${fmtDate(drill.createdAt)} · ${drill.questions.length} 题</span>
-      <ol>${drill.questions.map(q => `<li><span class="chip">${esc(q.kp)}</span> ${q.level ? `<span class="chip ${q.level === '提高' ? 'todo' : 'ok'}">${esc(q.level)}</span>` : ''} ${tx(q.question)}</li>`).join('')}</ol></div>` : ''}
+      <ol>${drill.questions.map(q => `<li><span class="chip">${esc(q.kp)}</span> ${q.level ? `<span class="chip ${q.level === '提高' ? 'todo' : 'ok'}">${esc(q.level)}</span>` : ''} ${tx(q.question)}${figSVG(q.figure)}</li>`).join('')}</ol></div>` : ''}
   </div>`;
   typeset(el);
 }
@@ -1010,8 +1109,10 @@ ${ctx}
 
 每道题都要自己完整验算，保证题目条件自洽、答案正确。
 只输出 JSON，不要其他文字：
-{"title":"巩固卷标题（不超过14字）","questions":[{"kp":"所属知识点（用上面的名称）","level":"基础/提高","question":"题目","answer":"答案","solution":"简要解析（2-4句）"}]}
-数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。`;
+{"title":"巩固卷标题（不超过14字）","questions":[{"kp":"所属知识点（用上面的名称）","level":"基础/提高","question":"题目","answer":"答案","solution":"简要解析（2-4句）","figure":null}]}
+数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
+需要看图才能做的题（几何、坐标系、函数图像）必须给 figure，图要和题目条件完全一致；不需要图的题 figure 写 null。
+${FIG_SPEC}`;
   weak.drillBusy = true; renderWeak(); $('#dstatus').textContent = '';
   try {
     const d = parseJSON(await callLLM(prompt, null));
@@ -1029,7 +1130,15 @@ $('#weakBody').addEventListener('click', e => {
 });
 
 /* ---------- 孩子（多账号） ---------- */
-function renderProfileBtn(){ const p = curProfile(); $('#profBtn').innerHTML = `<span class="pdot">${esc(p.name.slice(0,1))}</span>${esc(p.name)}<small>${esc(p.grade)}</small>`; }
+function renderProfileBtn(){
+  $('#kids').innerHTML = profiles.map(p => `<button class="kid" data-pid="${p.id}" aria-pressed="${p.id === curPid}" title="切换到${esc(p.name)}"><span class="pdot">${esc(p.name.slice(0,1))}</span>${esc(p.name)}<small>${esc(p.grade)}</small></button>`).join('')
+    + `<button class="kid edit" id="profBtn" title="添加或编辑孩子" aria-label="添加或编辑孩子"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`;
+}
+$('#kids').addEventListener('click', e => {
+  const k = e.target.closest('[data-pid]');
+  if (k) { if (k.dataset.pid !== curPid) switchProfile(k.dataset.pid); return; }
+  if (e.target.closest('#profBtn')) { profDel = null; $('#profStatus').textContent = ''; renderProfDlg(); profDlg.showModal ? profDlg.showModal() : profDlg.setAttribute('open',''); }
+});
 const profDlg = $('#profDlg'); let profDel = null;
 function renderProfDlg(){
   const gradeOpts = $('#grade').innerHTML;
@@ -1048,7 +1157,7 @@ function renderProfDlg(){
   profiles.forEach(p => { const sel = $('#profList').querySelector(`[data-id="${p.id}"] select`); if (sel) sel.value = p.grade; });
 }
 function switchProfile(id){
-  if (exam.running || exam.detecting) { alertProf('正在分析试卷，等完成后再切换。'); return false; }
+  if (exam.running || exam.detecting) { alertProf('正在分析试卷，等完成后再切换。'); setEStatus('正在分析试卷，等完成后再切换孩子。', true); return false; }
   curPid = id; saveProfiles(); sortItems();
   state.printSel = null; state.open.clear(); state.filter = { topic:'全部', type:'全部', status:'全部' };
   state.current = null; state.saved = false; exam.found = []; exam.pages = [];
@@ -1056,11 +1165,11 @@ function switchProfile(id){
   return true;
 }
 function alertProf(m){ $('#profStatus').textContent = m; }
-$('#profBtn').addEventListener('click', () => { profDel = null; $('#profStatus').textContent = ''; renderProfDlg(); profDlg.showModal ? profDlg.showModal() : profDlg.setAttribute('open',''); });
+
 $('#profClose').addEventListener('click', () => profDlg.close());
 $('#profAdd').addEventListener('click', () => {
   profiles.push({ id: 'p' + uid(), name: `孩子 ${profiles.length + 1}`, grade: curProfile().grade });
-  saveProfiles(); renderProfDlg();
+  saveProfiles(); renderProfDlg(); renderProfileBtn();
   const last = $('#profList').lastElementChild?.querySelector('input'); if (last) { last.focus(); last.select(); }
 });
 $('#profList').addEventListener('change', e => {
@@ -1082,7 +1191,7 @@ $('#profList').addEventListener('click', async e => {
     try { localStorage.removeItem('cuoti-report-' + id); localStorage.removeItem('cuoti-drill-' + id); } catch {}
     profDel = null;
     if (curPid === id) switchProfile(profiles[0].id); else saveProfiles();
-    renderProfDlg(); afterChange();
+    renderProfDlg(); renderProfileBtn(); afterChange();
   }
 });
 
