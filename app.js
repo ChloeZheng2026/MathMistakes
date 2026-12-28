@@ -191,7 +191,7 @@ function sheetHTML(a, o = {}){
     <div class="sheet-head"><h3>${esc(a.title || '错题分析')}</h3>
       <div class="meta">${status}<span>${esc(a.grade || '')}</span><span>·</span><span>${esc(a.topic || '')}</span>${kp}</div></div>
     <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
-      ${o.image ? `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>` : ''}</div></div>
+      ${o.image ? (usePhoto({ ...a, image: o.image }) ? `<img class="qimg" src="${o.image}" alt="题目配图">` : `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>`) : ''}</div></div>
     <div class="sumline"><span class="qlabel">归纳</span><div class="body">${tx(a.summary)}</div></div>
     <div class="stabs" role="tablist">${TABS.map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === cur}">${l}${k === 'prac' && a.practice == null ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
     ${TABS.map(([k]) => `<div class="tpanel body" data-panel="${k}" ${k === cur ? '' : 'hidden'}>${panels[k]}</div>`).join('')}
@@ -403,11 +403,14 @@ const FIG_SPEC = `【图形格式】figure 是一个 JSON 对象，用数学坐�
 - 箭头：线段加 "arrow":true 会在 to 那一端画箭头，可表示方向、行驶方向、移动等
 - 数轴：axes 写 {"x":[-3,4],"ticks":1,"numberline":true}，点放在 y=0；空心点加 "open":true，表示范围的线段加 "hl":true
 - 强调：任何线段、圆、曲线、角、点、多边形、文字都可以加 "hl":true，会画成红色，用来标出这一步新加的辅助线、要用的角或关键量
-- 示意图：方位题、看图数数、实物插图等画不出原样的图，用点（写名称，如 {"id":"太阳","x":0,"y":3}）、线段、多边形、箭头画成简洁示意图，保留解题需要的全部信息（谁在哪边、朝哪个方向、有几个、相对位置），无关的装饰（树、云、花纹）不画
+- 插图：人物、动物、车辆、风景、实物这类插图和情境图画不好，不要画，figure 只写 {"photo":true}
 画图规则：只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画（那是学生的作答，不是题目）；坐标必须满足题目条件（直角、相等、平行、中点、在圆上、函数解析式等），先算好再写；只画题目本身给出的图，不画解题用的辅助线；图里的文字只用普通字符（如 60°、3 cm、y=x²），不要用 LaTeX；JSON 里不要写注释。`;
 
+const usePhoto = a => !!a.image && (!!(a.figure && (a.figure.photo || weakFig(a.figure))) || (!a.figure && !a.figNone && FIG_HINT.test(a.question || '')));
+/* 只有点和文字、没有任何线条的“示意图”看不懂，当作插图处理，直接用照片 */
+const weakFig = f => !!f && typeof f === 'object' && !f.photo && !['segments','polygons','circles','curves','axes','angles'].some(k => f[k] && (Array.isArray(f[k]) ? f[k].length : true));
 function figSVG(f){
-  if (!f || typeof f !== 'object') return '';
+  if (!f || typeof f !== 'object' || f.photo || weakFig(f)) return '';
   try {
     const P = {};
     for (const p of (f.points || [])) if (p && isFinite(p.x) && isFinite(p.y)) P[p.id ?? p.label] = { ...p, x: +p.x, y: +p.y };
@@ -478,7 +481,7 @@ function figSVG(f){
     for (const p of vis) {
       g += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.open ? 3.2 : 2.3}" class="${p.open ? 'fg-open' : 'fg-pt'}${H(p)}"/>`;
       let [dx, dy] = POS[p.pos] || (() => { const ex = p.x - cx, ey = -(p.y - cy), l = Math.hypot(ex, ey); return l < 1e-6 ? [.7, -.7] : [ex / l, ey / l]; })();
-      const lab = p.label ?? p.id; if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), 'fg-it' + H(p));
+      const lab = p.label ?? p.id; if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), (/^[A-Za-z][A-Za-z0-9′'_]{0,2}$/.test(String(lab)) ? 'fg-it' : 'fg-t') + H(p));
     }
     for (const l of (f.labels || [])) if (isFinite(l.x) && isFinite(l.y) && l.text) g += T(X(+l.x), Y(+l.y), l.text, 'fg-t' + H(l));
     return `<svg class="fig" viewBox="-10 -10 ${w + 20} ${h + 20}" width="${w + 20}" role="img" aria-label="题目图形"><defs><marker id="fgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="fgArrowHl" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C8372D"/></marker></defs>${g}</svg>`;
@@ -506,7 +509,7 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
  "topic": "所属章节，如 一元二次方程",
  "knowledgePoints": ["考查的知识点，2-4个"],
  "question": "完整誊写原题（含小问），数学式用 $...$ 包裹的 LaTeX",
- "figure": "原题只要有配图（几何图形、坐标系、函数图像、数轴、统计图、方位图、实物插图等）就按下面【图形格式】重画成对象，把题目还原成干净的原样，学生画的线和写的字不要画；插图画成示意图；没有图写 null",
+ "figure": "原题的配图：几何图形、坐标系、函数图像、数轴、统计图、表格这类能用线条准确画出来的，按下面【图形格式】重画成对象，还原成干净的原题，学生画的线和写的字不要画；人物、动物、车辆、风景、实物这类插图和情境图不要画，写 {\"photo\":true}，页面会直接用题目照片；没有图写 null",
  "studentAnswer": "识别出的学生错误作答或错误结果，看不到则为空字符串",
  "errorType": "从 概念不清/审题偏差/计算失误/方法不当/知识遗漏/步骤不严谨 中选最主要的一个",
  "errorAnalysis": "具体指出错在哪一步、为什么会错（2-4句）",
@@ -589,7 +592,7 @@ ${gradeRule(item.grade || $('#grade').value)}
 ${(item.practice||[]).length ? '已有巩固题（不要重复）：' + item.practice.map(p => p.question).join(' | ') : ''}
 易错原因：${item.errorType}——${item.errorAnalysis}
 只输出 JSON 数组，不要其他文字：[{"question":"","answer":"","solution":"","figure":null},{"question":"","answer":"","solution":"","figure":null}]。数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
-需要看图才能做的题（几何、坐标系、函数图像、数轴、方位、看图题）必须给 figure（插图类画成示意图），图要和题目条件完全一致；不需要图的题 figure 写 null。
+需要看图才能做的题（几何、坐标系、函数图像、数轴、统计图）必须给 figure；巩固题不要出必须看插图（人物、车辆、风景等）才能做的题，改成用文字说清楚条件，图要和题目条件完全一致；不需要图的题 figure 写 null。
 ${FIG_SPEC}`;
   const arr = parseJSON(await callLLM(prompt, null));
   if (!Array.isArray(arr) || arr.length < 1) throw new Error('没有生成新题');
@@ -699,7 +702,7 @@ function buildQuestions(items, o){
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
     h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
-      ${a.image && (o.photo || !a.figure && needFig(a)) ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
+      ${a.image && (o.photo || usePhoto(a)) ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
   });
   const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
   if (prac.length) {
@@ -740,7 +743,7 @@ const qText = a => (a.figure || a.image) ? String(a.question || '').replace(/【
 const FIG_HINT = /含图|如图|下图|图中|看图|图上/;
 const needFig = a => !a.figure && !a.figNone && FIG_HINT.test(a.question || '');
 const REDRAW = `下面是一道数学题${'${img}'}。请把这道题的配图重新画出来。
-只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画。插图画成示意图。
+只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画。人物、动物、车辆、风景、实物这类插图不要画，输出 {"figure":{"photo":true}}。
 只输出一个 JSON 对象，不要其他文字：{"figure": 图形对象}。如果这道题其实没有配图、也不需要图，输出 {"figure": null}。`;
 async function redrawFig(it){
   const p = REDRAW.replace('${img}', it.image ? '（附图是题目照片）' : '') + '\n\n题目：' + (it.question || '') + '\n\n' + FIG_SPEC;
@@ -1316,7 +1319,7 @@ ${ctx}
 只输出 JSON，不要其他文字：
 {"title":"巩固卷标题（不超过14字）","questions":[{"kp":"所属知识点（用上面的名称）","level":"基础/提高","question":"题目","answer":"答案","solution":"简要解析（2-4句）","figure":null}]}
 数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
-需要看图才能做的题（几何、坐标系、函数图像、数轴、方位、看图题）必须给 figure（插图类画成示意图），图要和题目条件完全一致；不需要图的题 figure 写 null。
+需要看图才能做的题（几何、坐标系、函数图像、数轴、统计图）必须给 figure；巩固题不要出必须看插图（人物、车辆、风景等）才能做的题，改成用文字说清楚条件，图要和题目条件完全一致；不需要图的题 figure 写 null。
 ${FIG_SPEC}`;
   weak.drillBusy = true; renderWeak(); $('#dstatus').textContent = '';
   try {
