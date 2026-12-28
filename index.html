@@ -369,8 +369,8 @@ dialog{overflow:auto}
           <input type="file" id="file" accept="image/*">
           <div id="dropInner"><b>拍照或选择图片</b>支持拖入、粘贴截图<br>一次一道题效果最好</div>
         </label>
-        <label class="lbl" for="grade">年级</label>
-        <select id="grade">
+        <label class="lbl" for="grade" hidden>年级</label>
+        <select id="grade" hidden aria-hidden="true" tabindex="-1">
           <option>小学一年级</option><option>小学二年级</option><option>小学三年级</option><option>小学四年级</option><option>小学五年级</option><option>小学六年级</option>
           <option>初一</option><option selected>初二</option><option>初三</option>
           <option>高一</option><option>高二</option><option>高三</option>
@@ -402,8 +402,8 @@ dialog{overflow:auto}
           <div><b>拍试卷或选择图片</b>一页一张，可以多页一起选<br><span id="edropTip">先把错题圈出来或打叉</span></div>
         </label>
         <div class="epages" id="epages"></div>
-        <label class="lbl" for="egrade">年级</label>
-        <select id="egrade"></select>
+        <label class="lbl" for="egrade" hidden>年级</label>
+        <select id="egrade" hidden aria-hidden="true" tabindex="-1"></select>
         <div class="row mt">
           <button class="btn primary" id="edetect" disabled>找出错题</button>
           <button class="btn" id="estop" hidden>取消</button>
@@ -537,6 +537,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261228"></script>
+<script src="app.js?v=20261228b"></script>
 </body>
 </html>
