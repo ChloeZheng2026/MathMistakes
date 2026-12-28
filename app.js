@@ -400,9 +400,11 @@ const FIG_SPEC = `【图形格式】figure 是一个 JSON 对象，用数学坐�
 - curves：函数图像，用足够密的点（至少 15 个），如 [{"pts":[[-1,1],[0,0],[1,1],[2,4]],"label":"y=x²"}]
 - angles：角标记，如 [{"at":"B","from":"A","to":"C","label":"60°"}]，直角用 {"at":"C","from":"B","to":"A","right":true}
 - labels：额外文字，如 [{"x":2,"y":-0.6,"text":"4 cm"}]
+- 箭头：线段加 "arrow":true 会在 to 那一端画箭头，可表示方向、行驶方向、移动等
 - 数轴：axes 写 {"x":[-3,4],"ticks":1,"numberline":true}，点放在 y=0；空心点加 "open":true，表示范围的线段加 "hl":true
 - 强调：任何线段、圆、曲线、角、点、多边形、文字都可以加 "hl":true，会画成红色，用来标出这一步新加的辅助线、要用的角或关键量
-画图规则：坐标必须满足题目条件（直角、相等、平行、中点、在圆上、函数解析式等），先算好再写；只画题目本身给出的图，不画解题用的辅助线；图里的文字只用普通字符（如 60°、3 cm、y=x²），不要用 LaTeX；JSON 里不要写注释。`;
+- 示意图：方位题、看图数数、实物插图等画不出原样的图，用点（写名称，如 {"id":"太阳","x":0,"y":3}）、线段、多边形、箭头画成简洁示意图，保留解题需要的全部信息（谁在哪边、朝哪个方向、有几个、相对位置），无关的装饰（树、云、花纹）不画
+画图规则：只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画（那是学生的作答，不是题目）；坐标必须满足题目条件（直角、相等、平行、中点、在圆上、函数解析式等），先算好再写；只画题目本身给出的图，不画解题用的辅助线；图里的文字只用普通字符（如 60°、3 cm、y=x²），不要用 LaTeX；JSON 里不要写注释。`;
 
 function figSVG(f){
   if (!f || typeof f !== 'object') return '';
@@ -457,7 +459,7 @@ function figSVG(f){
     }
     for (const s of (f.segments || [])) {
       const a = get(Array.isArray(s) ? s[0] : s.from), b = get(Array.isArray(s) ? s[1] : s.to);
-      if (a && b) g += `<line x1="${X(a.x)}" y1="${Y(a.y)}" x2="${X(b.x)}" y2="${Y(b.y)}" class="fg-ln${!Array.isArray(s) && s.dash ? ' fg-dash' : ''}${H(s)}"/>`;
+      if (a && b) g += `<line x1="${X(a.x)}" y1="${Y(a.y)}" x2="${X(b.x)}" y2="${Y(b.y)}" class="fg-ln${!Array.isArray(s) && s.dash ? ' fg-dash' : ''}${H(s)}"${!Array.isArray(s) && s.arrow ? ` marker-end="url(#${s.hl ? 'fgArrowHl' : 'fgArrow'})"` : ''}/>`;
     }
     for (const an of (f.angles || [])) {
       const V = get(an.at), A = get(an.from), C = get(an.to); if (!V || !A || !C) continue;
@@ -479,7 +481,7 @@ function figSVG(f){
       const lab = p.label ?? p.id; if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), 'fg-it' + H(p));
     }
     for (const l of (f.labels || [])) if (isFinite(l.x) && isFinite(l.y) && l.text) g += T(X(+l.x), Y(+l.y), l.text, 'fg-t' + H(l));
-    return `<svg class="fig" viewBox="-10 -10 ${w + 20} ${h + 20}" width="${w + 20}" role="img" aria-label="题目图形"><defs><marker id="fgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker></defs>${g}</svg>`;
+    return `<svg class="fig" viewBox="-10 -10 ${w + 20} ${h + 20}" width="${w + 20}" role="img" aria-label="题目图形"><defs><marker id="fgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="fgArrowHl" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C8372D"/></marker></defs>${g}</svg>`;
   } catch { return ''; }
 }
 
@@ -504,7 +506,7 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
  "topic": "所属章节，如 一元二次方程",
  "knowledgePoints": ["考查的知识点，2-4个"],
  "question": "完整誊写原题（含小问），数学式用 $...$ 包裹的 LaTeX",
- "figure": "原题带几何图形、坐标系或函数图像时，按下面【图形格式】重画成对象；没有图形写 null",
+ "figure": "原题只要有配图（几何图形、坐标系、函数图像、数轴、统计图、方位图、实物插图等）就按下面【图形格式】重画成对象，把题目还原成干净的原样，学生画的线和写的字不要画；插图画成示意图；没有图写 null",
  "studentAnswer": "识别出的学生错误作答或错误结果，看不到则为空字符串",
  "errorType": "从 概念不清/审题偏差/计算失误/方法不当/知识遗漏/步骤不严谨 中选最主要的一个",
  "errorAnalysis": "具体指出错在哪一步、为什么会错（2-4句）",
@@ -587,7 +589,7 @@ ${gradeRule(item.grade || $('#grade').value)}
 ${(item.practice||[]).length ? '已有巩固题（不要重复）：' + item.practice.map(p => p.question).join(' | ') : ''}
 易错原因：${item.errorType}——${item.errorAnalysis}
 只输出 JSON 数组，不要其他文字：[{"question":"","answer":"","solution":"","figure":null},{"question":"","answer":"","solution":"","figure":null}]。数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
-需要看图才能做的题（几何、坐标系、函数图像）必须给 figure，图要和题目条件完全一致；不需要图的题 figure 写 null。
+需要看图才能做的题（几何、坐标系、函数图像、数轴、方位、看图题）必须给 figure（插图类画成示意图），图要和题目条件完全一致；不需要图的题 figure 写 null。
 ${FIG_SPEC}`;
   const arr = parseJSON(await callLLM(prompt, null));
   if (!Array.isArray(arr) || arr.length < 1) throw new Error('没有生成新题');
@@ -1279,7 +1281,7 @@ ${ctx}
 只输出 JSON，不要其他文字：
 {"title":"巩固卷标题（不超过14字）","questions":[{"kp":"所属知识点（用上面的名称）","level":"基础/提高","question":"题目","answer":"答案","solution":"简要解析（2-4句）","figure":null}]}
 数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
-需要看图才能做的题（几何、坐标系、函数图像）必须给 figure，图要和题目条件完全一致；不需要图的题 figure 写 null。
+需要看图才能做的题（几何、坐标系、函数图像、数轴、方位、看图题）必须给 figure（插图类画成示意图），图要和题目条件完全一致；不需要图的题 figure 写 null。
 ${FIG_SPEC}`;
   weak.drillBusy = true; renderWeak(); $('#dstatus').textContent = '';
   try {
