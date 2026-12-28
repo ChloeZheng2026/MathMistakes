@@ -190,7 +190,7 @@ function sheetHTML(a, o = {}){
     ${o.banner ? `<div class="banner">${o.banner}</div>` : ''}
     <div class="sheet-head"><h3>${esc(a.title || '错题分析')}</h3>
       <div class="meta">${status}<span>${esc(a.grade || '')}</span><span>·</span><span>${esc(a.topic || '')}</span>${kp}</div></div>
-    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(a.question)}</p>${figSVG(a.figure)}
+    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
       ${o.image ? `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>` : ''}</div></div>
     <div class="sumline"><span class="qlabel">归纳</span><div class="body">${tx(a.summary)}</div></div>
     <div class="stabs" role="tablist">${TABS.map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === cur}">${l}${k === 'prac' && a.practice == null ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
@@ -698,8 +698,8 @@ function buildQuestions(items, o){
   let h = headHTML('数学错题练习', items, false);
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
-    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(a.question)}</p>${figSVG(a.figure)}
-      ${o.photo && a.image ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
+    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
+      ${a.image && (o.photo || !a.figure && needFig(a)) ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
   });
   const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
   if (prac.length) {
@@ -736,6 +736,40 @@ function buildAnswers(items, o){
   }
   return h;
 }
+const qText = a => (a.figure || a.image) ? String(a.question || '').replace(/【含图】[^【]*$/, '').trim() : (a.question || '');
+const FIG_HINT = /含图|如图|下图|图中|看图|图上/;
+const needFig = a => !a.figure && !a.figNone && FIG_HINT.test(a.question || '');
+const REDRAW = `下面是一道数学题${'${img}'}。请把这道题的配图重新画出来。
+只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画。插图画成示意图。
+只输出一个 JSON 对象，不要其他文字：{"figure": 图形对象}。如果这道题其实没有配图、也不需要图，输出 {"figure": null}。`;
+async function redrawFig(it){
+  const p = REDRAW.replace('${img}', it.image ? '（附图是题目照片）' : '') + '\n\n题目：' + (it.question || '') + '\n\n' + FIG_SPEC;
+  const raw = await callLLM(p, it.image || null, { think: 'disabled' });
+  const j = parseJSON(raw); const f = j && j.figure && typeof j.figure === 'object' ? j.figure : null;
+  await store.update(it.id, f ? { figure: f, figTried: true } : { figNone: true, figTried: true });
+  return !!f;
+}
+let figBusy = false;
+function renderFigBox(items){
+  const box = $('#pfigBox'); if (!box) return;
+  const need = items.filter(needFig);
+  if (printSrc !== 'items' || (!need.length && !figBusy)) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!figBusy) box.innerHTML = `<p class="hint" style="margin:0 0 6px">有 ${need.length} 道题带图，但还没有重画的图（现在先用照片代替，照片上可能有孩子画的线）。</p><button class="btn sm blue" id="pfigGo">补画配图</button>`;
+}
+document.addEventListener('click', async e => {
+  if (e.target.id !== 'pfigGo' || figBusy) return;
+  const need = printItems().filter(needFig); if (!need.length) return;
+  figBusy = true; const box = $('#pfigBox'); let ok = 0, n = 0, err = '';
+  for (const it of need) {
+    n++; box.innerHTML = `<p class="hint" style="margin:0">正在画第 ${n}/${need.length} 道题的图…</p>`;
+    try { if (await redrawFig(it)) ok++; } catch (x) { err = errText(x); if (x && (x.code === 'nokey' || x.code === 'http')) break; }
+  }
+  figBusy = false; renderPrint();
+  const b2 = $('#pfigBox'); b2.hidden = false; const rest = (printItems().some(needFig) ? b2.innerHTML : '');
+  b2.innerHTML = rest; b2.insertAdjacentHTML('afterbegin', `<p class="status ${err ? 'err' : 'ok'}" style="margin:0 0 6px">${err ? '有的没画成：' + esc(err) : `画好了 ${ok} 道`}${need.length - ok > 0 && !err ? `，另外 ${need.length - ok} 道模型认为不需要图` : ''}。</p>`);
+  if (!printItems().some(needFig)) setTimeout(() => { if (!figBusy) $('#pfigBox').hidden = true; }, 4000);
+});
 const popts = () => ({ photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
   const drill = getDrill();
@@ -745,7 +779,7 @@ function renderPrint(){
   $('#pDrillInfo').hidden = printSrc !== 'drill';
   $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
-  if (printSrc === 'drill') {
+  if (printSrc === 'drill') { $('#pfigBox') && ($('#pfigBox').hidden = true);
     $('#pDrillInfo').innerHTML = `<p style="margin:0"><b>${esc(drill.title)}</b></p><p class="hint" style="margin:2px 0 0">${fmtDate(drill.createdAt)} 生成 · ${drill.questions.length} 题 · ${esc((drill.kps || []).join('、'))}</p><p class="hint">要换一套题，去“薄弱点”重新生成。</p>`;
     $('#doPrint').disabled = false;
     const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? drillQ(drill, popts()) : drillA(drill, popts());
@@ -759,6 +793,7 @@ function renderPrint(){
   $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
   const items = printItems(), o = popts();
+  renderFigBox(items);
   const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? buildQuestions(items, o) : buildAnswers(items, o);
   return typeset(pv);
 }
