@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261228k';
+const APP_VER = '20261228l';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -202,7 +202,7 @@ function sheetHTML(a, o = {}){
     ${o.banner ? `<div class="banner">${o.banner}</div>` : ''}
     <div class="sheet-head"><h3>${esc(a.title || '错题分析')}</h3>
       <div class="meta">${status}<span>${esc(a.grade || '')}</span><span>·</span><span>${esc(a.topic || '')}</span>${kp}</div></div>
-    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
+    <div class="qline"><span class="qlabel">原题</span><div class="body"><p>${tx(qText(a))}</p>${usePhoto(a) ? '' : figSVG(a.figure)}
       ${o.image ? (usePhoto({ ...a, image: o.image }) ? `<img class="qimg" src="${a.imageClean || o.image}" alt="题目配图">` : `<details class="pic"><summary>看原图</summary><img class="qimg" src="${o.image}" alt="错题原图"></details>`) : ''}</div></div>
     <div class="sumline"><span class="qlabel">归纳</span><div class="body">${tx(a.summary)}</div></div>
     <div class="stabs" role="tablist">${TABS.map(([k,l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === cur}">${l}${k === 'prac' && a.practice == null ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
@@ -418,7 +418,9 @@ const FIG_SPEC = `【图形格式】figure 是一个 JSON 对象，用数学坐�
 - 插图：人物、动物、车辆、风景、实物这类插图和情境图画不好，不要画，figure 只写 {"photo":true}
 画图规则：只照印刷的原题图画，学生画上去的线段、连线、圈、勾叉、写的字和涂改都不要画（那是学生的作答，不是题目）；坐标必须满足题目条件（直角、相等、平行、中点、在圆上、函数解析式等），先算好再写；只画题目本身给出的图，不画解题用的辅助线；图里的文字只用普通字符（如 60°、3 cm、y=x²），不要用 LaTeX；JSON 里不要写注释。`;
 
-const usePhoto = a => !!a.image && (!!(a.figure && (a.figure.photo || weakFig(a.figure))) || (!a.figure && !a.figNone && FIG_HINT.test(a.question || '')));
+const usePhoto = a => !!a.image && (!!(a.figure && (a.figure.photo || weakFig(a.figure) || cnFig(a.figure))) || (!a.figure && !a.figNone && FIG_HINT.test(a.question || '')));
+/* 点的名字是中文（太阳、小汽车、学校…）说明是情境示意图，有照片就用照片 */
+const cnFig = f => !!f && Array.isArray(f.points) && f.points.some(p => /[\u4e00-\u9fff]{2,}/.test(String(p && (p.label ?? p.id) || '')));
 /* 只有点和文字、没有任何线条的“示意图”看不懂，当作插图处理，直接用照片 */
 const weakFig = f => !!f && typeof f === 'object' && !f.photo && !['segments','polygons','circles','curves','axes','angles'].some(k => f[k] && (Array.isArray(f[k]) ? f[k].length : true));
 function figSVG(f){
@@ -713,7 +715,7 @@ function buildQuestions(items, o){
   let h = headHTML('数学错题练习', items, false);
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
-    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${figSVG(a.figure)}
+    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${usePhoto(a) ? '' : figSVG(a.figure)}
       ${a.image && (o.photo || usePhoto(a)) ? `<img src="${o.clean && a.imageClean ? a.imageClean : a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
   });
   const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
@@ -890,6 +892,8 @@ async function exportPDF(){
     host.style.cssText = `position:fixed;left:-${PW * 3}px;top:0;width:${PW}px;background:#fff;padding:0`;
     host.innerHTML = $('#preview').innerHTML; document.body.append(host);
     await new Promise(r => setTimeout(r, 50));
+    // MathJax 给读屏软件准备的隐藏文字，截图时会叠在公式上变成重影，去掉
+    host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML').forEach(e => e.remove());
     // 图形的样式写进 SVG 本身，否则截图时线条会丢
     host.querySelectorAll('svg.fig, svg.fig *').forEach(e => {
       const cs = getComputedStyle(e);
