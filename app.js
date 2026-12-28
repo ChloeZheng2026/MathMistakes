@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261228l';
+const APP_VER = '20261228m';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -643,6 +643,7 @@ function renderBook(){
   list.innerHTML = shown.map(i => {
     const open = state.open.has(i.id);
     const foot = `
+      ${(i.checks || []).length ? `<span class="hint" style="margin-right:6px">最近练习 ${fmtDate(i.checks.at(-1).at)}：对 ${i.checks.at(-1).right}/${i.checks.at(-1).total}</span>` : ''}
       <button class="btn sm ${i.mastered ? '' : 'blue'}" data-act="toggle" data-id="${i.id}">${i.mastered ? '改回未掌握' : '标记已掌握'}</button>
       <button class="btn sm" data-act="regen" data-id="${i.id}" ${state.busy.has(i.id) ? 'disabled' : ''}>${state.busy.has(i.id) ? '出题中…' : '换 2 道巩固题'}</button>
       ${state.confirmDel === i.id
@@ -708,7 +709,7 @@ function drillA(d, o){
 function headHTML(title, items, isAns){
   return `<h1>${title}</h1><div class="pinfo">${fmtDate(Date.now())}　·　错题 ${items.length} 道 + 巩固 ${items.reduce((n,a) => n + (a.practice||[]).length, 0)} 道${isAns ? '　·　校对用' : '　·　姓名 ________　用时 ______　得分 ______'}</div>`;
 }
-function tagsHTML(a){ return `<span class="tag">${esc(a.topic || '')}</span>`; }
+function tagsHTML(a){ return a.topic ? `<span class="tag">${esc(a.topic)}</span>` : ''; }
 /* 练习卷：只有题目，原题与巩固题分开，不含任何答案 */
 function buildQuestions(items, o){
   if (!items.length) return `<h1>数学错题练习</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
@@ -731,11 +732,13 @@ function buildQuestions(items, o){
 function buildAnswers(items, o){
   if (!items.length) return `<h1>参考答案</h1><div class="pinfo">还没有选中错题。</div>`;
   let h = headHTML('参考答案', items, true);
+  h += `<div class="mkbar">孩子做完后，照着答案在每题后面点「对」或「错」，再点
+    <button type="button" class="btn sm blue" data-mksave>保存批改</button>。错题本身和它的巩固题全做对，就会自动标为「已掌握」。<span class="mkmsg"></span></div>`;
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
     const m = a.motherProblem || {};
     h += `<div class="pi a"><div class="qn">${n+1}.</div><div class="qb">
-      <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}<span class="tag e">${esc(a.errorType || '')}</span></p>`;
+      <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}${a.errorType ? `<span class="tag e">${esc(a.errorType)}</span>` : ''}${mkHTML(a.id + ':r')}</p>`;
     if (o.detail) {
       h += `<div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
       <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
@@ -744,11 +747,11 @@ function buildAnswers(items, o){
     }
     h += `</div></div>`;
   });
-  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push(p)));
+  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach((p, j) => prac.push({ ...p, _mk: a.id + ':p' + j })));
   if (prac.length) {
     h += `<h3 class="part">二、巩固练习</h3>`;
     prac.forEach((p, k) => {
-      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong></p>${o.detail ? `<p class="sol">${tx(p.solution)}</p>` : ''}</div></div>`;
+      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong>${mkHTML(p._mk)}</p>${o.detail ? `<p class="sol">${tx(p.solution)}</p>` : ''}</div></div>`;
     });
   }
   return h;
@@ -836,6 +839,31 @@ document.addEventListener('click', async e => {
   b2.innerHTML = rest; b2.insertAdjacentHTML('afterbegin', `<p class="status ${err ? 'err' : 'ok'}" style="margin:0 0 6px">${err ? '有的没画成：' + esc(err) : `画好了 ${ok} 道`}${need.length - ok > 0 && !err ? `，另外 ${need.length - ok} 道模型认为不需要图` : ''}。</p>`);
   if (!printItems().some(needFig)) setTimeout(() => { if (!figBusy) $('#pfigBox').hidden = true; }, 4000);
 });
+/* ---------- 答案卷上批改：全对自动标为已掌握 ---------- */
+const marks = new Map();
+const mkHTML = key => `<span class="mk" data-mk="${key}"><button type="button" data-v="1" class="${marks.get(key) === true ? 'on' : ''}">✓ 对</button><button type="button" data-v="0" class="x ${marks.get(key) === false ? 'on' : ''}">✗ 错</button></span>`;
+$('#preview').addEventListener('click', async e => {
+  const b = e.target.closest('.mk button');
+  if (b) {
+    const key = b.parentElement.dataset.mk, v = b.dataset.v === '1';
+    if (marks.get(key) === v) marks.delete(key); else marks.set(key, v);
+    document.querySelectorAll(`#preview .mk[data-mk="${key}"] button`).forEach(x => x.classList.toggle('on', marks.has(key) && (x.dataset.v === '1') === marks.get(key)));
+    return;
+  }
+  if (!e.target.closest('[data-mksave]')) return;
+  const items = printItems(); let ok = 0, bad = 0, part = 0;
+  for (const it of items) {
+    const keys = [it.id + ':r', ...(it.practice || []).map((_, j) => it.id + ':p' + j)];
+    const got = keys.filter(k => marks.has(k)); if (!got.length) continue;
+    const right = got.filter(k => marks.get(k)).length, all = got.length === keys.length && right === keys.length;
+    const patch = { checks: [...(it.checks || []), { at: Date.now(), right, total: got.length }].slice(-20) };
+    if (all) { patch.mastered = true; ok++; } else if (right < got.length) { patch.mastered = false; bad++; } else part++;
+    await store.update(it.id, patch);
+  }
+  marks.clear(); await renderPrint();
+  const m = $('#preview .mkmsg');
+  if (m) m.textContent = ok + bad + part ? ` 已保存：${ok} 道全对，标为已掌握${bad ? `；${bad} 道还有错，留在未掌握` : ''}${part ? `；${part} 道没批完，先不改` : ''}。` : ' 还没有点任何对错。';
+});
 const popts = () => ({ clean: $('#optClean').checked, photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
   const drill = getDrill();
@@ -876,6 +904,7 @@ $('#selTodo').addEventListener('click', () => { state.printSel = new Set(state.i
 $('#doPrint').addEventListener('click', async () => {
   await renderPrint();
   $('#printRoot').innerHTML = $('#preview').innerHTML;
+  $('#printRoot').querySelectorAll('.mk, .mkbar').forEach(e => e.remove());
   window.print();
 });
 
@@ -893,7 +922,7 @@ async function exportPDF(){
     host.innerHTML = $('#preview').innerHTML; document.body.append(host);
     await new Promise(r => setTimeout(r, 50));
     // MathJax 给读屏软件准备的隐藏文字，截图时会叠在公式上变成重影，去掉
-    host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML').forEach(e => e.remove());
+    host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML, .mk, .mkbar').forEach(e => e.remove());
     // 图形的样式写进 SVG 本身，否则截图时线条会丢
     host.querySelectorAll('svg.fig, svg.fig *').forEach(e => {
       const cs = getComputedStyle(e);
