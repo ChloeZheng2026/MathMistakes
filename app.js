@@ -814,13 +814,21 @@ $('#epages').addEventListener('click', e => {
 
 function autoCrop(pi, b){
   try {
-    if (!Array.isArray(b) || b.length !== 4) return null;
-    let [x1, y1, x2, y2] = b.map(Number);
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
-    if (Math.max(x1, y1, x2, y2) <= 1.001) { x1 *= 1000; y1 *= 1000; x2 *= 1000; y2 *= 1000; }
-    if (x2 < x1) [x1, x2] = [x2, x1]; if (y2 < y1) [y1, y2] = [y2, y1];
-    if (x2 - x1 < 30 || y2 - y1 < 30 || x2 > 1010 || y2 > 1010) return null;
+    if (b && typeof b === 'object' && !Array.isArray(b)) b = [b.x1 ?? b.left ?? b.x, b.y1 ?? b.top ?? b.y, b.x2 ?? b.right, b.y2 ?? b.bottom];
+    if (typeof b === 'string') b = (b.match(/-?\d+(\.\d+)?/g) || []);
+    if (!Array.isArray(b)) return null;
+    b = b.flat(2).map(Number).filter(Number.isFinite);
+    if (b.length < 4) return null;
+    let [x1, y1, x2, y2] = b.slice(0, 4);
     const img = exam.pages[pi].img, W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    if (Math.max(x1, y1, x2, y2) <= 1.001) { x1 *= 1000; y1 *= 1000; x2 *= 1000; y2 *= 1000; }
+    else if (Math.max(x1, y1, x2, y2) > 1010) { // 模型给的是像素坐标（发送的图最长边 2000）
+      const k = Math.min(1, 2000 / Math.max(W, H)), w2 = W * k, h2 = H * k;
+      x1 = x1 / w2 * 1000; x2 = x2 / w2 * 1000; y1 = y1 / h2 * 1000; y2 = y2 / h2 * 1000;
+    }
+    if (x2 < x1) [x1, x2] = [x2, x1]; if (y2 < y1) [y1, y2] = [y2, y1];
+    x1 = Math.max(0, x1); y1 = Math.max(0, y1); x2 = Math.min(1000, x2); y2 = Math.min(1000, y2);
+    if (x2 - x1 < 30 || y2 - y1 < 30) return null;
     const px = 25, py = 25; // 四周多留一点
     const sx = Math.max(0, (x1 - px) / 1000 * W), sy = Math.max(0, (y1 - py) / 1000 * H);
     const sw = Math.min(W, (x2 + px) / 1000 * W) - sx, sh = Math.min(H, (y2 + py) / 1000 * H) - sy;
@@ -831,6 +839,10 @@ function autoCrop(pi, b){
     return c.toDataURL('image/jpeg', .82);
   } catch { return null; }
 }
+const LOCATE = `在这张数学试卷照片里，找到下面列出的每道题的配图（插图、几何图形、统计图、表格等）。
+只输出一个 JSON 对象，不要其他文字：
+{"boxes":[{"no":"题号","box":[左,上,右,下]}]}
+box 要框住这道题的题干和整幅配图，坐标按整张照片的宽和高换算成 0~1000 的整数（左上角是 0,0，右下角是 1000,1000）。`;
 const DETECT = `这是学生做过、已经批改或自己标记过的一页数学试卷/作业。
 请找出这一页里所有【被标记为做错】的题：被笔圈出来的、打了叉（×）的、扣了分的、旁边写了订正的。没有任何标记的题不要列出，做对（打勾）的题也不要列出。
 只输出一个 JSON 对象，不要其他文字：
@@ -897,17 +909,26 @@ async function detect(manual){
       const raw = await callLLM((grading ? GRADE : picking ? LIST : DETECT) + `\n学生年级：${$('#grade').value}。判断对错时按这个年级的要求和方法来演算。`, url, {
         signal: exam.ctrl.signal, think: grading ? 'enabled' : undefined,
         onText: (t, th) => { $('#eprog').textContent = `正在${verb}${pg}…（${t ? '已写出 ' + t.length + ' 字' : th ? '逐题演算中 ' + th + ' 字' : '读图中'}）`; } });
-      const j = parseJSON(raw); exam.pages[i].scanned = true;
+      const j = parseJSON(raw); exam.pages[i].scanned = true; const start = found.length;
       if (grading) {
         for (const w of (j.items || [])) {
           const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
           found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '',
-            correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox), status: '' });
+            correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
         }
       } else if (picking) {
-        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: !!w.mark, crop: autoCrop(i, w.figBox), status: '', listed: true });
+        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: !!w.mark, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
       } else {
-        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox), status: '' });
+        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
+      }
+      const need = found.slice(start).filter(f => !f.crop && /【含图】|含图|如图|下图|图中/.test(f.question));
+      if (need.length) {
+        $('#eprog').textContent = `正在截取${pg}的配图…`;
+        try {
+          const r2 = await callLLM(LOCATE + '\n需要定位的题：\n' + need.map(f => `题号 ${f.no}：${f.question.slice(0, 80)}`).join('\n'), url, { signal: exam.ctrl.signal, think: 'disabled' });
+          const bx = parseJSON(r2).boxes || [];
+          need.forEach((f, k) => { const m = bx.find(x => String(x.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim() === f.no) || (need.length === 1 ? bx[0] : bx[k]); if (m) f.crop = autoCrop(i, m.box ?? m.figBox ?? m.bbox); });
+        } catch (e) { if (e && e.code === 'aborted') throw e; }
       }
     }
     exam.found = found.sort((a, b) => a.page - b.page);
@@ -954,6 +975,7 @@ function ecardHTML(f){
         <label class="lbl">学生作答（可选）</label><input type="text" data-f="studentAnswer" value="${esc(f.studentAnswer)}"></details>`}
       <div class="row" style="margin-top:6px">
         ${f.crop ? `<img class="ecrop" src="${f.crop}" alt="配图">` : ''}
+        ${!f.crop && !lock && /含图|如图|下图|图中/.test(f.question) ? `<span class="status err" style="margin:0">这题有图但没截到，请点右边按钮框一下</span>` : ''}
         ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '截得不对？重新框选' : '框选这道题的图'}</button>`}
         ${f.status === 'err' ? `<span class="status err" style="margin:0">${esc(f.err || '')}</span><button class="btn sm" data-act="retry">重试</button>` : ''}
         ${f.status === 'done' && f.savedId ? `<button class="btn sm blue" data-act="view">${f.showSheet ? '收起分析' : '查看分析'}</button>` : ''}
