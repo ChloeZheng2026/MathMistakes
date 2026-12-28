@@ -295,6 +295,22 @@ ol.steps .fig{margin:6px 0 2px}
 .pdoc .fig .fg-hl{stroke:#c62828}
 .pdoc .fig text.fg-hl{fill:#c62828}
 .pdoc .fig .fg-open{fill:#fff}
+
+dialog{overflow:auto}
+.dlg-head{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;background:var(--card);margin:-20px -20px 10px;padding:14px 16px 12px 20px;border-bottom:1px solid var(--line)}
+.dlg-head h2{margin:0!important;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dlg-x{width:34px;height:34px;flex:none;border-radius:50%;border:1px solid var(--line);background:var(--paper);color:var(--ink);font-size:20px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0}
+.dlg-x:hover{border-color:var(--ink)}
+
+.bsec h3,.sub3{font-family:var(--f-display);font-size:16px;margin:4px 0 8px}
+.ghbox{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--paper)}
+.ghbox>summary{cursor:pointer;font-weight:500}
+.ghbox input[type=text],.ghbox input[type=password]{background:var(--card)}
+.chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:10px;cursor:pointer}
+.howto2{margin-top:8px}
+.howto2 summary{cursor:pointer;color:var(--blue);font-size:13px}
+.howto2 ol{padding-left:1.3em;font-size:13px;display:grid;gap:4px}
+.iconbtn.gear.warn{color:var(--red);border-color:var(--red)}
 #printRoot{display:none}
 @media print{
   body{background:#fff!important;background-image:none!important}
@@ -453,27 +469,52 @@ ol.steps .fig{margin:6px 0 2px}
 
 <dialog id="profDlg">
   <div class="dlg">
-    <h2>管理孩子</h2>
+    <div class="dlg-head"><h2>管理孩子</h2><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
     <p class="hint" style="margin-top:0">每个孩子有自己的错题集、薄弱点报告和巩固卷，年级也分开设置。</p>
     <div id="profList" class="plist2"></div>
-    <div class="row mt"><button class="btn" id="profAdd" type="button">+ 添加孩子</button><span style="flex:1"></span><button class="btn ghost" id="profClose" type="button">关闭</button></div>
+    <div class="row mt"><button class="btn" id="profAdd" type="button">+ 添加孩子</button></div>
     <div class="status" id="profStatus" role="status"></div>
   </div>
 </dialog>
 
 <dialog id="cropDlg">
-  <div class="dlg" style="padding:16px">
-    <h2 id="cropTitle">框选题目</h2>
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="cropTitle">框选题目</h2><button class="btn primary sm" id="cropOk" type="button" disabled>用这块</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
     <p class="hint" style="margin:0 0 8px">在图上按住拖动，框住这道题（含图形）。</p>
     <div style="overflow:auto;max-height:calc(100vh - 200px)"><canvas id="cropCanvas" style="touch-action:none;cursor:crosshair;display:block;max-width:100%"></canvas></div>
-    <div class="row mt"><button class="btn primary" id="cropOk" disabled>用这块</button><button class="btn" id="cropCancel">取消</button></div>
   </div>
 </dialog>
 
 <dialog id="setDlg">
   <form class="dlg" method="dialog" id="setForm">
-    <h2>设置</h2>
-    <p class="hint" style="margin-top:0">使用火山方舟（豆包）接口。Key 只保存在这台设备的浏览器里，不会上传到别处。</p>
+    <div class="dlg-head"><h2>设置</h2><button class="btn primary sm" value="save" id="sSave">保存</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
+        <section class="bsec">
+      <h3>数据备份</h3>
+      <details class="ghbox" id="ghBox">
+        <summary>自动备份到 GitHub 私有仓库</summary>
+        <label class="lbl" for="ghRepo">备份仓库（用户名/仓库名，必须是 Private）</label>
+        <input type="text" id="ghRepo" placeholder="例如 ChloeZheng2026/cuotiben-backup" autocomplete="off" spellcheck="false">
+        <label class="lbl" for="ghToken">GitHub Token</label>
+        <input type="password" id="ghToken" placeholder="github_pat_ 开头" autocomplete="off" spellcheck="false">
+        <label class="chk"><input type="checkbox" id="ghAuto" checked> 自动备份：有改动 1 分钟后备份；打开网页时超过一天没备份也会备份一次</label>
+        <div class="row mt"><button class="btn sm blue" type="button" id="ghNow">立即备份</button><button class="btn sm" type="button" id="ghPull">从 GitHub 恢复</button></div>
+        <div class="status" id="ghStatus" role="status"></div>
+        <details class="howto2"><summary>第一次怎么设置？</summary><ol>
+          <li>在 GitHub 新建仓库，名字如 <code>cuotiben-backup</code>，选 <b>Private</b>，勾选 <b>Add a README file</b>。</li>
+          <li>头像 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token。</li>
+          <li>Repository access 选 <b>Only select repositories</b>，只选这个备份仓库；Permissions 里把 <b>Contents</b> 设为 <b>Read and write</b>；有效期按需选择。</li>
+          <li>生成后复制 Token 填到上面，点“立即备份”。</li>
+        </ol><p class="hint">Token 只保存在这台设备的浏览器里，不会写进备份。换手机或电脑时，在新设备填同样的仓库和 Token，点“从 GitHub 恢复”。</p></details>
+      </details>
+      <div class="row" style="margin-top:10px"><span class="hint" style="margin:0">本地文件：</span>
+        <button class="btn sm" type="button" id="exp">导出备份</button>
+        <label class="btn sm" style="position:relative">导入备份<input type="file" id="imp" accept="application/json,.json" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+      </div>
+      <div class="status" id="bStatus" role="status"></div>
+    </section>
+    <hr>
+    <h3 class="sub3">接口设置</h3>
+<p class="hint" style="margin-top:0">使用火山方舟（豆包）接口。Key 只保存在这台设备的浏览器里，不会上传到别处。</p>
     <label class="lbl" for="sUrl">接口地址</label>
     <input type="text" id="sUrl" autocomplete="off" spellcheck="false">
     <label class="lbl" for="sKey">API Key</label>
@@ -488,19 +529,10 @@ ol.steps .fig{margin:6px 0 2px}
     </select>
     <p class="hint">需要选支持图片理解的模型（名称里一般带 vision 或 seed）。在方舟控制台“开通管理”里先开通该模型。</p>
     <div class="row mt">
-      <button class="btn primary" value="save" id="sSave">保存</button>
       <button class="btn" type="button" id="sTest">测试连接</button>
-      <button class="btn ghost" value="cancel" formnovalidate>关闭</button>
+      <span class="hint" style="margin:0">填好后先测试，成功再点上面的“保存”</span>
     </div>
     <div class="status" id="sStatus" role="status"></div>
-    <hr>
-    <span class="lbl">数据备份</span>
-    <p class="hint" style="margin-top:0">错题保存在当前浏览器里。换设备或清理浏览器前，先导出备份。</p>
-    <div class="row">
-      <button class="btn sm" type="button" id="exp">导出备份</button>
-      <label class="btn sm" style="position:relative">导入备份<input type="file" id="imp" accept="application/json,.json" style="position:absolute;opacity:0;width:1px;height:1px"></label>
-    </div>
-    <div class="status" id="bStatus" role="status"></div>
   </form>
 </dialog>
 
