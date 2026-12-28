@@ -35,7 +35,7 @@ let ctrl = null;
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const tx = s => esc(s).replace(/\n/g,'<br>');
+const tx = s => esc(String(s ?? '').replace(/\\n(?![a-z])/g, '\n')).replace(/\n/g,'<br>');
 const fmtDate = t => { const d=new Date(t); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 function typeset(el){
   const MJ = window.MathJax;
@@ -318,12 +318,29 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
   return text;
 }
 /* LaTeX in JSON: fix single backslashes that the model forgot to double */
+/* 模型常把 LaTeX 的 \frac 写成单反斜杠，JSON 会把它当成转义。这里把 LaTeX 命令补成双反斜杠，
+   但 \n（换行）、\t 等真正的 JSON 转义保持不动，免得题目里出现“\nA.”这种字 */
+const TEX_NTRBF = new Set(['n','neq','ne','not','neg','nabla','nu','ni','notin','nless','ngtr','nleq','ngeq','nmid','nparallel','newline',
+  'times','text','textbf','textit','theta','tau','to','tan','tanh','triangle','top','therefore','tilde','tfrac','textrm','textstyle','tbinom',
+  'rho','right','rightarrow','Rightarrow','rangle','rceil','rfloor','rm','rbrace','rvert',
+  'beta','bar','begin','binom','bf','boxed','because','bot','bigcup','bigcap','bmod','bullet','bigodot','backslash','boldsymbol','big','Big','bigl','bigr',
+  'frac','forall','flat','frown','fbox']);
+function fixBackslashes(t){
+  return t.replace(/(^|[^\\])((?:\\\\)*)\\([a-zA-Z]+|[()[\]{},;:!%| ])/g, (m, pre, ev, w, off, str) => {
+    const c = w[0];
+    if (/[a-zA-Z]/.test(c)) {
+      if (c === 'u' && /^u[0-9a-fA-F]{4}/.test(str.substr(off + pre.length + ev.length + 1, 5))) return m;                 // \u4e2d 这类 JSON 转义
+      if ('ntrbf'.includes(c) && !TEX_NTRBF.has(w)) return m;                  // \nA、\t 等当成换行/制表
+    }
+    return pre + ev + '\\\\' + w;
+  });
+}
 function parseJSON(raw){
   let t = String(raw || '').trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/); if (fence) t = fence[1].trim();
   const a = t.search(/[{[]/), b = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
   if (a > 0 || (b >= 0 && b < t.length - 1)) t = t.slice(Math.max(a, 0), b + 1);
-  t = t.replace(/(^|[^\\])((?:\\\\)*)\\(?=[a-zA-Z]{2,}|[()[\]{},;:!%| ])/g, '$1$2\\\\');
+  t = fixBackslashes(t);
   try { return JSON.parse(t); } catch { throw { code:'invalid_json' }; }
 }
 function errText(err){
