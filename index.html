@@ -491,20 +491,21 @@ dialog{overflow:auto}
         <section class="bsec">
       <h3>数据备份</h3>
       <details class="ghbox" id="ghBox">
-        <summary>自动备份到 GitHub 私有仓库</summary>
+        <summary>同步到 GitHub 私有仓库</summary>
         <label class="lbl" for="ghRepo">备份仓库（用户名/仓库名，必须是 Private）</label>
         <input type="text" id="ghRepo" placeholder="例如 ChloeZheng2026/cuotiben-backup" autocomplete="off" spellcheck="false">
         <label class="lbl" for="ghToken">GitHub Token</label>
         <input type="password" id="ghToken" placeholder="github_pat_ 开头" autocomplete="off" spellcheck="false">
-        <label class="chk"><input type="checkbox" id="ghAuto" checked> 自动备份：有改动 1 分钟后备份；打开网页时超过一天没备份也会备份一次</label>
-        <div class="row mt"><button class="btn sm blue" type="button" id="ghNow">立即备份</button><button class="btn sm" type="button" id="ghPull">从 GitHub 恢复</button></div>
+        <label class="chk"><input type="checkbox" id="ghAuto" checked> 自动同步：有改动 1 分钟后同步；打开网页时超过一天没同步也会同步一次</label>
+        <div class="row mt"><button class="btn sm blue" type="button" id="ghNow">立即同步</button></div>
+        <p class="hint" style="margin:6px 0 0">同步会先把云端的数据合并到这台设备，再把这台设备的新内容传上去，空设备不会把云端清空。只有在这里删掉的错题和孩子，才会在云端和其他设备上删掉。API Key 和模型设置也会一起同步（新设备上没填时自动填好）。</p>
         <div class="status" id="ghStatus" role="status"></div>
         <details class="howto2"><summary>第一次怎么设置？</summary><ol>
           <li>在 GitHub 新建仓库，名字如 <code>cuotiben-backup</code>，选 <b>Private</b>，勾选 <b>Add a README file</b>。</li>
           <li>头像 → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token。</li>
           <li>Repository access 选 <b>Only select repositories</b>，只选这个备份仓库；Permissions 里把 <b>Contents</b> 设为 <b>Read and write</b>；有效期按需选择。</li>
           <li>生成后复制 Token 填到上面，点“立即备份”。</li>
-        </ol><p class="hint">Token 只保存在这台设备的浏览器里，不会写进备份。换手机或电脑时，在新设备填同样的仓库和 Token，点“从 GitHub 恢复”。</p></details>
+        </ol><p class="hint">换手机或电脑时，在新设备填同样的仓库和 Token，点“立即同步”，错题、孩子和 API Key 都会回来。GitHub Token 本身不存进仓库（要先有 Token 才能读仓库），但会存进下面的“导出备份”文件。</p></details>
       </details>
       <div class="row" style="margin-top:10px"><span class="hint" style="margin:0">本地文件：</span>
         <button class="btn sm" type="button" id="exp">导出备份</button>

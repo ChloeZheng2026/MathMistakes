@@ -104,18 +104,18 @@ const store = {
     for (const it of state.all) if (!it.profileId || !profiles.some(p => p.id === it.profileId)) { it.profileId = profiles[0].id; if (idbOK) await idb.put(it).catch(() => {}); }
     sortItems();
   },
-  async add(obj){ obj.id = obj.id || uid(); obj.profileId = obj.profileId || curPid; if (idbOK) await idb.put(obj); state.all.push(obj); sortItems(); afterChange(); },
+  async add(obj){ obj.id = obj.id || uid(); obj.updatedAt = obj.updatedAt || obj.createdAt || Date.now(); obj.profileId = obj.profileId || curPid; if (idbOK) await idb.put(obj); state.all.push(obj); sortItems(); afterChange(); },
   async update(id, patch){ const it = state.all.find(i => i.id === id); if (!it) return; Object.assign(it, patch, { updatedAt: Date.now() }); if (idbOK) await idb.put(it); afterChange(); },
-  async remove(id){ if (idbOK) await idb.del(id); state.all = state.all.filter(i => i.id !== id); sortItems(); afterChange(); }
+  async remove(id){ addTomb('items', [id]); if (idbOK) await idb.del(id); state.all = state.all.filter(i => i.id !== id); sortItems(); afterChange(); }
 };
 function afterChange(){ scheduleGhBackup(); renderBook(); if (state.view === 'print') renderPrint(); if (state.view === 'weak') renderWeak(); }
 
 /* backup */
 $('#exp').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ app:'cuotiben', version:2, exportedAt: Date.now(), profiles, items: state.all })], { type:'application/json' });
+  const blob = new Blob([JSON.stringify({ app:'cuotiben', version:3, exportedAt: Date.now(), profiles, items: state.all, settings: settingsForBackup(), github: (({ repo, token, auto }) => ({ repo, token, auto }))(ghCfg()) })], { type:'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `错题本备份_${fmtDate(Date.now())}.json`;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  $('#bStatus').textContent = `已导出 ${profiles.length} 个孩子的 ${state.all.length} 道错题。`;
+  $('#bStatus').textContent = `已导出 ${profiles.length} 个孩子的 ${state.all.length} 道错题，以及 API Key、模型和 GitHub Token。这个文件里有密钥，不要发给别人。`;
 });
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return; const bs = $('#bStatus'); bs.classList.remove('err');
@@ -124,10 +124,13 @@ $('#imp').addEventListener('change', async e => {
     if (!Array.isArray(items)) throw new Error('文件格式不对');
     for (const p of (data.profiles || [])) if (p && p.id && !profiles.some(x => x.id === p.id)) profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二' });
     saveProfiles(); renderProfileBtn();
+    const gotS = applySettingsIfEmpty(data.settings); let gotG = false;
+    if (data.github?.token && !ghCfg().token) { ghSave({ repo: data.github.repo || '', token: data.github.token, auto: data.github.auto !== false }); gotG = true; }
+    if (gotS || gotG) { const s = getSettings(), g = ghCfg(); $('#sKey').value = s.key; $('#sModel').value = s.model; $('#sUrl').value = s.url; $('#ghRepo').value = g.repo; $('#ghToken').value = g.token; refreshKeyBar(); }
     let n = 0; for (const it of items) { if (!it || !it.question) continue; it.id = it.id || uid();
       if (!it.profileId || !profiles.some(p => p.id === it.profileId)) it.profileId = curPid;
       if (!state.all.some(x => x.id === it.id)) { if (idbOK) await idb.put(it); state.all.push(it); n++; } }
-    sortItems(); afterChange(); bs.textContent = `导入了 ${n} 道新错题（重复的已跳过）。`;
+    sortItems(); afterChange(); bs.textContent = `导入了 ${n} 道新错题（重复的已跳过）${gotS ? '，恢复了 API Key 和模型' : ''}${gotG ? '，恢复了 GitHub 同步设置' : ''}。`;
   } catch (err) { bs.textContent = '导入失败：' + (err.message || err); bs.classList.add('err'); }
   e.target.value = '';
 });
@@ -1186,6 +1189,7 @@ $('#profList').addEventListener('click', async e => {
   if (act === 'askdel') { profDel = id; renderProfDlg(); }
   if (act === 'nodel') { profDel = null; renderProfDlg(); }
   if (act === 'del') {
+    addTomb('items', state.all.filter(i => i.profileId === id).map(i => i.id)); addTomb('profiles', [id]);
     for (const it of state.all.filter(i => i.profileId === id)) { if (idbOK) await idb.del(it.id).catch(() => {}); }
     state.all = state.all.filter(i => i.profileId !== id);
     profiles = profiles.filter(p => p.id !== id);
@@ -1248,21 +1252,24 @@ async function gitSha(str){
 }
 function decodeB64(s){ const bin = atob(String(s).replace(/\s/g, '')); return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))); }
 async function pool(list, n, fn){ const out = []; let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const k = i++; out[k] = await fn(list[k], k); } })); return out; }
-function localFiles(){
+/* 删除记录：删掉的错题和孩子记下来，同步时只删这些，别的设备上的数据不会被误删 */
+function getTomb(){ try { return { items: {}, profiles: {}, ...JSON.parse(lsGet('cuoti-deleted') || '{}') }; } catch { return { items: {}, profiles: {} }; } }
+function addTomb(kind, ids){ const t = getTomb(); for (const id of ids) t[kind][id] = Date.now(); lsSet('cuoti-deleted', JSON.stringify(t)); }
+const settingsForBackup = () => { const s = getSettings(); return { url: s.url, key: s.key, model: s.model, think: s.think }; };
+function applySettingsIfEmpty(s){ if (!s || !s.key) return false; const cur = getSettings(); if (cur.key) return false; saveSettings({ ...cur, ...s }); return true; }
+function localMeta(){
   const reports = {}, drills = {};
   for (const p of profiles) {
     try { const r = lsGet('cuoti-report-' + p.id); if (r) reports[p.id] = JSON.parse(r); } catch {}
     try { const d = lsGet('cuoti-drill-' + p.id); if (d) drills[p.id] = JSON.parse(d); } catch {}
   }
-  const files = { [`${GH_DIR}/meta.json`]: JSON.stringify({ app: 'cuotiben', version: 2, profiles, reports, drills }, null, 1) };
-  for (const it of state.all) files[`${GH_DIR}/items/${it.id}.json`] = JSON.stringify(it);
-  return files;
+  return { app: 'cuotiben', version: 3, profiles, reports, drills, deleted: getTomb(), settings: settingsForBackup() };
 }
 async function ghOpen(cfg){
   if (!cfg.repo || !cfg.token) throw { code: 'gh', message: '先填写备份仓库和 Token' };
   const r = cfg.repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
   const repo = await gh(`/repos/${r}`, {}, cfg);
-  if (!repo.private) throw { code: 'gh', message: `仓库 ${r} 是公开的。备份里有孩子的名字、错题和照片，请把它改成 Private（仓库 Settings → 最下面 Change visibility）后再备份` };
+  if (!repo.private) throw { code: 'gh', message: `仓库 ${r} 是公开的。备份里有孩子的名字、错题、照片和 API Key，请把它改成 Private（仓库 Settings → 最下面 Change visibility）后再同步` };
   const br = repo.default_branch;
   const ref = await gh(`/repos/${r}/git/ref/heads/${br}`, {}, cfg);
   const commit = await gh(`/repos/${r}/git/commits/${ref.object.sha}`, {}, cfg);
@@ -1270,16 +1277,76 @@ async function ghOpen(cfg){
   const remote = {}; for (const t of tree.tree) if (t.type === 'blob' && t.path.startsWith(GH_DIR + '/')) remote[t.path] = t.sha;
   return { r, br, ref, commit, remote };
 }
+const itemPath = id => `${GH_DIR}/items/${id}.json`;
+const stamp = it => it.updatedAt || it.createdAt || 0;
+/* 双向同步：先把云端的合并进来（不会用空数据覆盖云端），再把本机的新内容传上去 */
+async function ghSyncOnce(cfg){
+  const { r, br, ref, commit, remote } = await ghOpen(cfg);
+  const read = async p => JSON.parse(decodeB64((await gh(`/repos/${r}/git/blobs/${remote[p]}`, {}, cfg)).content));
+  const metaPath = `${GH_DIR}/meta.json`;
+  const meta = remote[metaPath] ? await read(metaPath) : null;
+  let pulled = 0, dropped = 0, gotSettings = false;
+  if (meta) {
+    // 删除记录合并，并在本机执行
+    const t = getTomb(), md = meta.deleted || {};
+    for (const k of ['items', 'profiles']) for (const [id, ts] of Object.entries(md[k] || {})) if (!t[k][id]) t[k][id] = ts;
+    lsSet('cuoti-deleted', JSON.stringify(t));
+    for (const id of Object.keys(t.items)) if (state.all.some(i => i.id === id)) { if (idbOK) await idb.del(id).catch(() => {}); state.all = state.all.filter(i => i.id !== id); dropped++; }
+    // 新设备上自动建的空“孩子 1”，换成云端的孩子
+    if (meta.profiles?.length && profiles.length === 1 && /^孩子 \d+$/.test(profiles[0].name) && !state.all.some(i => i.profileId === profiles[0].id) && !meta.profiles.some(p => p.id === profiles[0].id)) { profiles = []; curPid = meta.profiles[0].id; }
+    for (const p of (meta.profiles || [])) if (p?.id && !t.profiles[p.id] && !profiles.some(x => x.id === p.id)) { profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二' }); pulled++; }
+    if (profiles.length > 1) profiles = profiles.filter(p => !t.profiles[p.id]);
+    if (!profiles.length) profiles = [{ id: 'p' + uid(), name: '孩子 1', grade: '初二' }];
+    if (!profiles.some(p => p.id === curPid)) curPid = profiles[0].id;
+    for (const [kind, key] of [['reports', 'cuoti-report-'], ['drills', 'cuoti-drill-']]) for (const [pid, v] of Object.entries(meta[kind] || {})) {
+      let loc = null; try { loc = JSON.parse(lsGet(key + pid) || 'null'); } catch {}
+      if (!loc || (v?.createdAt || 0) > (loc.createdAt || 0)) lsSet(key + pid, JSON.stringify(v));
+    }
+    gotSettings = applySettingsIfEmpty(meta.settings);
+    saveProfiles();
+  }
+  // 错题：云端有、本机没有的拉下来；两边都有但不一样的，保留较新的那份
+  const tomb = getTomb().items, push = new Set();
+  const remoteIds = Object.keys(remote).filter(p => p.startsWith(`${GH_DIR}/items/`)).map(p => p.slice(GH_DIR.length + 7, -5));
+  const need = [];
+  for (const id of remoteIds) { if (tomb[id]) continue; const loc = state.all.find(i => i.id === id); if (!loc) need.push(id); else if (remote[itemPath(id)] !== await gitSha(JSON.stringify(loc))) need.push(id); }
+  await pool(need, 4, async id => {
+    const it = await read(itemPath(id)); if (!it?.id || !it.question) return;
+    if (!profiles.some(p => p.id === it.profileId)) it.profileId = curPid;
+    const k = state.all.findIndex(i => i.id === id);
+    if (k < 0) { state.all.push(it); if (idbOK) await idb.put(it); pulled++; }
+    else if (stamp(it) > stamp(state.all[k])) { state.all[k] = it; if (idbOK) await idb.put(it); pulled++; }
+  });
+  // 上传：本机比云端新的错题、合并后的 meta；只删除有删除记录的
+  const files = { [metaPath]: JSON.stringify({ ...localMeta(), updatedAt: Date.now() }, null, 1) };
+  for (const it of state.all) files[itemPath(it.id)] = JSON.stringify(it);
+  const changed = [];
+  for (const [path, content] of Object.entries(files)) {
+    if (path === metaPath) { const m0 = JSON.stringify({ ...localMeta(), updatedAt: meta?.updatedAt }, null, 1); if (!meta || m0 !== JSON.stringify(meta, null, 1)) changed.push(path); continue; }
+    if (remote[path] !== await gitSha(content)) changed.push(path);
+  }
+  const removed = remoteIds.filter(id => tomb[id]).map(itemPath);
+  sortItems(); syncGrade(); renderProfileBtn(); renderBook(); if (state.view === 'print') renderPrint(); if (state.view === 'weak') renderWeak(); refreshKeyBar();
+  const note = [pulled ? `从云端拉下 ${pulled} 项` : '', dropped ? `按其他设备的删除记录删掉 ${dropped} 道` : ''].filter(Boolean).join('，') + (gotSettings ? `${pulled ? '，' : ''}已恢复 API Key 和模型设置` : '');
+  if (!changed.length && !removed.length) return note ? `同步完成：${note}` : '已是最新';
+  const entries = await pool(changed, 4, async path => ({ path, mode: '100644', type: 'blob', sha: (await gh(`/repos/${r}/git/blobs`, { method: 'POST', body: { content: files[path], encoding: 'utf-8' } }, cfg)).sha }));
+  for (const path of removed) entries.push({ path, mode: '100644', type: 'blob', sha: null });
+  const tree = await gh(`/repos/${r}/git/trees`, { method: 'POST', body: { base_tree: commit.tree.sha, tree: entries } }, cfg);
+  const c = await gh(`/repos/${r}/git/commits`, { method: 'POST', body: { message: `错题本同步 ${new Date().toLocaleString('zh-CN')}：${profiles.length} 个孩子，${state.all.length} 道错题`, tree: tree.sha, parents: [ref.object.sha] } }, cfg);
+  await gh(`/repos/${r}/git/refs/heads/${br}`, { method: 'PATCH', body: { sha: c.sha } }, cfg);
+  const up = changed.filter(p => p !== metaPath).length;
+  return `同步完成：${[note, up ? `上传 ${up} 道错题` : '', removed.length ? `云端删除 ${removed.length} 道` : ''].filter(Boolean).join('，') || '设置已更新'}`;
+}
 let ghBusy = false, ghTimer = null;
 async function ghBackup(manual){
   const cfg = ghCfg();
   if (ghBusy) return;
   if (!cfg.repo || !cfg.token) { if (manual) throw { code: 'gh', message: '先填写备份仓库和 Token' }; return; }
-  ghBusy = true; renderGhStatus('正在备份…');
+  ghBusy = true; renderGhStatus('正在同步…');
   try {
     // 仓库刚被别的设备或背单词网页更新过时会冲突（not a fast forward），稍等重读一次再提交
     for (let attempt = 0; ; attempt++) {
-      try { const msg = await ghBackupOnce(cfg); ghSave({ last: Date.now(), lastErr: '' }); return msg; }
+      try { const msg = await ghSyncOnce(cfg); ghSave({ last: Date.now(), lastErr: '' }); return msg; }
       catch (err) { if (attempt < 3 && err && (err.status === 422 || err.status === 409)) { renderGhStatus('仓库刚有更新，重新同步中…'); await new Promise(ok => setTimeout(ok, 1500 * (attempt + 1))); continue; } throw err; }
     }
   } catch (err) {
@@ -1287,63 +1354,15 @@ async function ghBackup(manual){
     if (manual) throw err;
   } finally { ghBusy = false; renderGhStatus(); }
 }
-async function ghBackupOnce(cfg){
-  {
-    const { r, br, ref, commit, remote } = await ghOpen(cfg);
-    const files = localFiles(), changed = [];
-    for (const [path, content] of Object.entries(files)) if (remote[path] !== await gitSha(content)) changed.push(path);
-    const removed = Object.keys(remote).filter(p => !(p in files));
-    if (!changed.length && !removed.length) return '没有新变化，已是最新';
-    const entries = await pool(changed, 4, async path => {
-      const b = await gh(`/repos/${r}/git/blobs`, { method: 'POST', body: { content: files[path], encoding: 'utf-8' } }, cfg);
-      return { path, mode: '100644', type: 'blob', sha: b.sha };
-    });
-    for (const path of removed) entries.push({ path, mode: '100644', type: 'blob', sha: null });
-    const tree = await gh(`/repos/${r}/git/trees`, { method: 'POST', body: { base_tree: commit.tree.sha, tree: entries } }, cfg);
-    const c = await gh(`/repos/${r}/git/commits`, { method: 'POST', body: { message: `错题本备份 ${new Date().toLocaleString('zh-CN')}：${profiles.length} 个孩子，${state.all.length} 道错题`, tree: tree.sha, parents: [ref.object.sha] } }, cfg);
-    await gh(`/repos/${r}/git/refs/heads/${br}`, { method: 'PATCH', body: { sha: c.sha } }, cfg);
-    return `已备份：更新 ${changed.length} 个文件${removed.length ? `，删除 ${removed.length} 个` : ''}`;
-  }
-}
 function scheduleGhBackup(){
   const cfg = ghCfg(); if (!cfg.auto || !cfg.repo || !cfg.token) return;
   clearTimeout(ghTimer); ghTimer = setTimeout(() => ghBackup(false), 60000);
-}
-async function ghRestore(){
-  const cfg = ghCfg();
-  const { r, remote } = await ghOpen(cfg);
-  const paths = Object.keys(remote);
-  if (!paths.length) throw { code: 'gh', message: '仓库里还没有备份' };
-  const read = async p => JSON.parse(decodeB64((await gh(`/repos/${r}/git/blobs/${remote[p]}`, {}, cfg)).content));
-  let meta = null; if (remote[`${GH_DIR}/meta.json`]) meta = await read(`${GH_DIR}/meta.json`);
-  let np = 0;
-  // 新设备上自动建的空“孩子 1”，用备份里的孩子替换掉
-  if (meta?.profiles?.length && profiles.length === 1 && /^孩子 \d+$/.test(profiles[0].name) && !state.all.some(i => i.profileId === profiles[0].id) && !meta.profiles.some(p => p.id === profiles[0].id)) {
-    profiles = []; curPid = meta.profiles[0].id;
-  }
-  for (const p of (meta?.profiles || [])) if (p?.id && !profiles.some(x => x.id === p.id)) { profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二' }); np++; }
-  saveProfiles();
-  for (const [pid, rep] of Object.entries(meta?.reports || {})) if (!lsGet('cuoti-report-' + pid)) lsSet('cuoti-report-' + pid, JSON.stringify(rep));
-  for (const [pid, d] of Object.entries(meta?.drills || {})) if (!lsGet('cuoti-drill-' + pid)) lsSet('cuoti-drill-' + pid, JSON.stringify(d));
-  const itemPaths = paths.filter(p => p.startsWith(`${GH_DIR}/items/`));
-  let ni = 0, nu = 0;
-  await pool(itemPaths, 4, async p => {
-    const it = await read(p); if (!it?.id || !it.question) return;
-    if (!profiles.some(x => x.id === it.profileId)) it.profileId = curPid;
-    const loc = state.all.find(x => x.id === it.id);
-    if (!loc) { if (idbOK) await idb.put(it); state.all.push(it); ni++; }
-    else if ((it.updatedAt || it.createdAt || 0) > (loc.updatedAt || loc.createdAt || 0)) { Object.assign(loc, it); if (idbOK) await idb.put(loc); nu++; }
-  });
-  if (!profiles.some(p => p.id === curPid)) curPid = profiles[0].id;
-  saveProfiles(); syncGrade();
-  sortItems(); renderProfileBtn(); afterChange();
-  return `已从 GitHub 恢复：新增 ${ni} 道错题${nu ? `，更新 ${nu} 道` : ''}${np ? `，新增 ${np} 个孩子` : ''}。`;
 }
 function renderGhStatus(msg){
   const el = $('#ghStatus'); if (!el) return;
   const c = ghCfg();
   el.classList.toggle('err', !msg && !!c.lastErr);
-  el.textContent = msg || (c.lastErr ? '上次备份失败：' + c.lastErr : c.last ? `上次备份：${new Date(c.last).toLocaleString('zh-CN')}` : (c.repo ? '还没有备份过' : ''));
+  el.textContent = msg || (c.lastErr ? '上次同步失败：' + c.lastErr : c.last ? `上次同步：${new Date(c.last).toLocaleString('zh-CN')}` : (c.repo ? '还没有同步过' : ''));
   $('#openSet').classList.toggle('warn', !!c.lastErr);
 }
 const ghForm = () => ({ repo: $('#ghRepo').value.trim(), token: $('#ghToken').value.trim(), auto: $('#ghAuto').checked });
@@ -1351,13 +1370,8 @@ const ghForm = () => ({ repo: $('#ghRepo').value.trim(), token: $('#ghToken').va
 $('#ghAuto').addEventListener('change', () => ghSave(ghForm()));
 $('#ghNow').addEventListener('click', async () => {
   ghSave(ghForm()); const b = $('#ghNow'); b.disabled = true;
-  try { renderGhStatus(await ghBackup(true)); } catch (err) { $('#ghStatus').textContent = '备份失败：' + (err.message || err); $('#ghStatus').classList.add('err'); }
-  b.disabled = false;
-});
-$('#ghPull').addEventListener('click', async () => {
-  ghSave(ghForm()); const b = $('#ghPull'); b.disabled = true; renderGhStatus('正在从 GitHub 恢复…');
-  try { $('#ghStatus').textContent = await ghRestore(); $('#ghStatus').classList.remove('err'); }
-  catch (err) { $('#ghStatus').textContent = '恢复失败：' + (err.message || err); $('#ghStatus').classList.add('err'); }
+  try { renderGhStatus(await ghBackup(true)); const s = getSettings(); $('#sKey').value = s.key; $('#sModel').value = s.model; $('#sUrl').value = s.url; $('#sThink').value = s.think; }
+  catch (err) { $('#ghStatus').textContent = '同步失败：' + (err.message || err); $('#ghStatus').classList.add('err'); }
   b.disabled = false;
 });
 
