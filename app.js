@@ -1228,7 +1228,7 @@ function ghSave(patch){ const c = { ...ghCfg(), ...patch }; lsSet('cuoti-gh', JS
 async function gh(path, opt = {}, cfg = ghCfg()){
   let r;
   try {
-    r = await fetch('https://api.github.com' + path, { method: opt.method || 'GET', body: opt.body ? JSON.stringify(opt.body) : undefined,
+    r = await fetch('https://api.github.com' + path, { cache: 'no-store', method: opt.method || 'GET', body: opt.body ? JSON.stringify(opt.body) : undefined,
       headers: { 'Authorization': 'Bearer ' + cfg.token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
   } catch (e) { throw { code: 'gh', message: '连不上 GitHub（' + e.message + '），请检查网络' }; }
   if (!r.ok) {
@@ -1277,11 +1277,23 @@ async function ghBackup(manual){
   if (!cfg.repo || !cfg.token) { if (manual) throw { code: 'gh', message: '先填写备份仓库和 Token' }; return; }
   ghBusy = true; renderGhStatus('正在备份…');
   try {
+    // 仓库刚被别的设备或背单词网页更新过时会冲突（not a fast forward），稍等重读一次再提交
+    for (let attempt = 0; ; attempt++) {
+      try { const msg = await ghBackupOnce(cfg); ghSave({ last: Date.now(), lastErr: '' }); return msg; }
+      catch (err) { if (attempt < 3 && err && (err.status === 422 || err.status === 409)) { renderGhStatus('仓库刚有更新，重新同步中…'); await new Promise(ok => setTimeout(ok, 1500 * (attempt + 1))); continue; } throw err; }
+    }
+  } catch (err) {
+    ghSave({ lastErr: err.message || String(err) });
+    if (manual) throw err;
+  } finally { ghBusy = false; renderGhStatus(); }
+}
+async function ghBackupOnce(cfg){
+  {
     const { r, br, ref, commit, remote } = await ghOpen(cfg);
     const files = localFiles(), changed = [];
     for (const [path, content] of Object.entries(files)) if (remote[path] !== await gitSha(content)) changed.push(path);
     const removed = Object.keys(remote).filter(p => !(p in files));
-    if (!changed.length && !removed.length) { ghSave({ last: Date.now(), lastErr: '' }); return '没有新变化，已是最新'; }
+    if (!changed.length && !removed.length) return '没有新变化，已是最新';
     const entries = await pool(changed, 4, async path => {
       const b = await gh(`/repos/${r}/git/blobs`, { method: 'POST', body: { content: files[path], encoding: 'utf-8' } }, cfg);
       return { path, mode: '100644', type: 'blob', sha: b.sha };
@@ -1290,12 +1302,8 @@ async function ghBackup(manual){
     const tree = await gh(`/repos/${r}/git/trees`, { method: 'POST', body: { base_tree: commit.tree.sha, tree: entries } }, cfg);
     const c = await gh(`/repos/${r}/git/commits`, { method: 'POST', body: { message: `错题本备份 ${new Date().toLocaleString('zh-CN')}：${profiles.length} 个孩子，${state.all.length} 道错题`, tree: tree.sha, parents: [ref.object.sha] } }, cfg);
     await gh(`/repos/${r}/git/refs/heads/${br}`, { method: 'PATCH', body: { sha: c.sha } }, cfg);
-    ghSave({ last: Date.now(), lastErr: '' });
     return `已备份：更新 ${changed.length} 个文件${removed.length ? `，删除 ${removed.length} 个` : ''}`;
-  } catch (err) {
-    ghSave({ lastErr: err.message || String(err) });
-    if (manual) throw err;
-  } finally { ghBusy = false; renderGhStatus(); }
+  }
 }
 function scheduleGhBackup(){
   const cfg = ghCfg(); if (!cfg.auto || !cfg.repo || !cfg.token) return;
