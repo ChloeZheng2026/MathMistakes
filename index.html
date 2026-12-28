@@ -345,12 +345,11 @@ dialog{overflow:auto}
   <header>
     <div>
       <h1>数学<span class="mark">错题</span>本</h1>
-      <p class="sub">拍试卷找错题 → 诊断错因和母题 → 同类题巩固 → 找出薄弱点 → 打印练习</p>
+      <p class="sub">拍照识别题目 → 勾选错题 → 诊断错因和母题 → 同类题巩固 → 找出薄弱点 → 打印练习</p>
     </div>
     <div class="hdr-r">
       <nav class="tabs" role="tablist" aria-label="视图">
-        <button class="tab" role="tab" aria-selected="true" data-view="analyze">单题分析</button>
-        <button class="tab" role="tab" aria-selected="false" data-view="exam">试卷改错</button>
+        <button class="tab" role="tab" aria-selected="true" data-view="exam">拍照改错</button>
         <button class="tab" role="tab" aria-selected="false" data-view="book">错题集<span class="n" id="count">0</span></button>
         <button class="tab" role="tab" aria-selected="false" data-view="weak">薄弱点</button>
         <button class="tab" role="tab" aria-selected="false" data-view="print">打印</button>
@@ -360,7 +359,7 @@ dialog{overflow:auto}
     </div>
   </header>
 
-  <section id="v-analyze">
+  <section id="v-analyze" hidden>
     <div class="grid2">
       <div class="panel">
         <div class="setbar" id="needKey" hidden><span>还没有填写豆包 API Key，先完成设置才能分析。</span><button class="btn sm" id="needKeyBtn">去设置</button></div>
@@ -392,14 +391,14 @@ dialog{overflow:auto}
     </div>
   </section>
 
-  <section id="v-exam" hidden>
+  <section id="v-exam">
     <div class="grid2">
       <div class="panel">
-        <div class="seg" id="emode"><button data-mode="grade" aria-pressed="true">帮我批改</button><button data-mode="mark" aria-pressed="false">已经标好错题</button></div>
+        <div class="seg" id="emode"><button data-mode="pick" aria-pressed="true">我来选错题</button><button data-mode="grade" aria-pressed="false">帮我批改</button><button data-mode="mark" aria-pressed="false">已标好错题</button></div>
         <p class="hint" id="emodeHint" style="margin:6px 0 12px"></p>
         <label class="drop" id="edrop" style="min-height:130px">
           <input type="file" id="efile" accept="image/*" multiple>
-          <div><b>拍试卷或选择图片</b>一页一张，可以多页一起选<br><span id="edropTip">先把错题圈出来或打叉</span></div>
+          <div><b>拍照或选择图片</b>一道题或一整页都行，可以多张一起选<br><span id="edropTip">先把错题圈出来或打叉</span></div>
         </label>
         <div class="epages" id="epages"></div>
         <label class="lbl" for="egrade" hidden>年级</label>
@@ -537,6 +536,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261228b"></script>
+<script src="app.js?v=20261228c"></script>
 </body>
 </html>
