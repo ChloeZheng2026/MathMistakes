@@ -94,6 +94,16 @@ function loadProfiles(){
 let profiles = loadProfiles();
 let curPid = profiles.some(p => p.id === lsGet('cuoti-active')) ? lsGet('cuoti-active') : profiles[0].id;
 const saveProfiles = () => { lsSet('cuoti-profiles', JSON.stringify(profiles)); lsSet('cuoti-active', curPid); if (typeof scheduleGhBackup === 'function') try { scheduleGhBackup(); } catch {} };
+/* 年级每年 9 月 1 日自动升一级：记下设置年级时所在的学年，之后按学年差往上加 */
+const GRADES = ['小学一年级','小学二年级','小学三年级','小学四年级','小学五年级','小学六年级','初一','初二','初三','高一','高二','高三'];
+const schoolYear = (d = new Date()) => d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1;
+const setProfGrade = (p, g) => { p.grade = g; p.gradeYear = schoolYear(); };
+const promoted = [];
+for (const p of profiles) {
+  if (!p.gradeYear) { p.gradeYear = schoolYear(); continue; }
+  const k = GRADES.indexOf(p.grade), up = schoolYear() - p.gradeYear;
+  if (k >= 0 && up > 0) { const g = GRADES[Math.min(GRADES.length - 1, k + up)]; if (g !== p.grade) promoted.push(`${p.name} 升到${g}`); p.grade = g; p.gradeYear = schoolYear(); }
+}
 saveProfiles();
 const curProfile = () => profiles.find(p => p.id === curPid) || profiles[0];
 state.all = [];
@@ -254,7 +264,7 @@ $('#clear').addEventListener('click', () => {
 });
 $('#egrade').innerHTML = $('#grade').innerHTML;
 function syncGrade(){ $('#grade').value = curProfile().grade; $('#egrade').value = curProfile().grade; }
-function setGrade(v){ curProfile().grade = v; saveProfiles(); syncGrade(); renderProfileBtn(); }
+function setGrade(v){ setProfGrade(curProfile(), v); saveProfiles(); syncGrade(); renderProfileBtn(); }
 $('#grade').addEventListener('change', e => setGrade(e.target.value));
 $('#egrade').addEventListener('change', e => setGrade(e.target.value));
 
@@ -1188,14 +1198,14 @@ function alertProf(m){ $('#profStatus').textContent = m; }
 
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
 $('#profAdd').addEventListener('click', () => {
-  profiles.push({ id: 'p' + uid(), name: `孩子 ${profiles.length + 1}`, grade: curProfile().grade });
+  profiles.push({ id: 'p' + uid(), name: `孩子 ${profiles.length + 1}`, grade: curProfile().grade, gradeYear: schoolYear() });
   saveProfiles(); renderProfDlg(); renderProfileBtn();
   const last = $('#profList').lastElementChild?.querySelector('input'); if (last) { last.focus(); last.select(); }
 });
 $('#profList').addEventListener('change', e => {
   const row = e.target.closest('.prow'), p = profiles.find(x => x.id === row?.dataset.id); if (!p) return;
   if (e.target.dataset.k === 'name') p.name = e.target.value.trim() || p.name;
-  if (e.target.dataset.k === 'grade') p.grade = e.target.value;
+  if (e.target.dataset.k === 'grade') setProfGrade(p, e.target.value);
   saveProfiles(); renderProfileBtn(); if (p.id === curPid) syncGrade();
 });
 $('#profList').addEventListener('click', async e => {
@@ -1310,7 +1320,7 @@ async function ghSyncOnce(cfg){
     for (const id of Object.keys(t.items)) if (state.all.some(i => i.id === id)) { if (idbOK) await idb.del(id).catch(() => {}); state.all = state.all.filter(i => i.id !== id); dropped++; }
     // 新设备上自动建的空“孩子 1”，换成云端的孩子
     if (meta.profiles?.length && profiles.length === 1 && /^孩子 \d+$/.test(profiles[0].name) && !state.all.some(i => i.profileId === profiles[0].id) && !meta.profiles.some(p => p.id === profiles[0].id)) { profiles = []; curPid = meta.profiles[0].id; }
-    for (const p of (meta.profiles || [])) if (p?.id && !t.profiles[p.id] && !profiles.some(x => x.id === p.id)) { profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二' }); pulled++; }
+    for (const p of (meta.profiles || [])) if (p?.id && !t.profiles[p.id] && !profiles.some(x => x.id === p.id)) { profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二', gradeYear: p.gradeYear || schoolYear() }); pulled++; }
     if (profiles.length > 1) profiles = profiles.filter(p => !t.profiles[p.id]);
     if (!profiles.length) profiles = [{ id: 'p' + uid(), name: '孩子 1', grade: '初二' }];
     if (!profiles.some(p => p.id === curPid)) curPid = profiles[0].id;
@@ -1391,10 +1401,13 @@ $('#ghNow').addEventListener('click', async () => {
   b.disabled = false;
 });
 
+function alertBar(msg){ const d = document.createElement('div'); d.className = 'setbar'; d.style.cssText = 'position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:50;max-width:600px;margin:0 auto;box-shadow:0 4px 18px rgba(0,0,0,.15)';
+  d.innerHTML = `<span>${esc(msg)}</span><button class="btn sm" type="button">知道了</button>`; d.querySelector('button').onclick = () => d.remove(); document.body.append(d); }
 /* ---------- boot ---------- */
 (async () => {
   syncGrade(); renderProfileBtn(); setEMode(exam.mode);
   refreshKeyBar(); renderGhStatus();
+  if (promoted.length) setTimeout(() => alertBar('新学年到了：' + promoted.join('，') + '。年级不对的话，点顶部的「+」修改。'), 300);
   renderResult();
   await store.load();
   renderBook();
