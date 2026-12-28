@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const ERR_TYPES = ['概念不清','审题偏差','计算失误','方法不当','知识遗漏','步骤不严谨'];
 const DEFAULTS = {
   url: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
-  model: 'doubao-seed-1-6-vision-250815',
+  model: 'doubao-seed-2-1-turbo-260628',
   key: '',
   think: 'disabled'
 };
@@ -92,7 +92,7 @@ const store = {
   async update(id, patch){ const it = state.items.find(i => i.id === id); if (!it) return; Object.assign(it, patch); if (idbOK) await idb.put(it); afterChange(); },
   async remove(id){ if (idbOK) await idb.del(id); state.items = state.items.filter(i => i.id !== id); afterChange(); }
 };
-function afterChange(){ renderBook(); if (state.view === 'print') renderPrint(); }
+function afterChange(){ renderBook(); if (state.view === 'print') renderPrint(); if (state.view === 'weak') renderWeak(); }
 
 /* backup */
 $('#exp').addEventListener('click', () => {
@@ -114,12 +114,15 @@ $('#imp').addEventListener('change', async e => {
 });
 
 /* ---------- views ---------- */
+const VIEWS = ['analyze','exam','book','weak','print'];
 function setView(v){
   state.view = v;
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.view === v));
-  $('#v-analyze').hidden = v !== 'analyze'; $('#v-book').hidden = v !== 'book'; $('#v-print').hidden = v !== 'print';
+  for (const x of VIEWS) $('#v-' + x).hidden = x !== v;
   if (v === 'print') renderPrint();
   if (v === 'book') renderBook();
+  if (v === 'exam') { renderExam(); renderExamPages(); }
+  if (v === 'weak') renderWeak();
   try { history.replaceState(null,'','#'+v); } catch {}
 }
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
@@ -227,8 +230,11 @@ $('#clear').addEventListener('click', () => {
   state.img = null; $('#file').value = ''; $('#note').value = ''; $('#qtext').value = '';
   $('#dropInner').innerHTML = '<b>拍照或选择图片</b>支持拖入、粘贴截图<br>一次一道题效果最好'; setStatus('');
 });
-const g0 = lsGet('cuoti-grade'); if (g0) $('#grade').value = g0;
-$('#grade').addEventListener('change', e => lsSet('cuoti-grade', e.target.value));
+$('#egrade').innerHTML = $('#grade').innerHTML;
+const g0 = lsGet('cuoti-grade'); if (g0) { $('#grade').value = g0; }
+$('#egrade').value = $('#grade').value;
+$('#grade').addEventListener('change', e => { lsSet('cuoti-grade', e.target.value); $('#egrade').value = e.target.value; });
+$('#egrade').addEventListener('change', e => { lsSet('cuoti-grade', e.target.value); $('#grade').value = e.target.value; });
 
 /* ---------- 豆包 API ---------- */
 async function callLLM(prompt, imageDataUrl, opt = {}){
@@ -464,38 +470,105 @@ $('#list').addEventListener('click', async e => {
 
 /* ---------- print ---------- */
 function printItems(){ return state.items.filter(i => state.printSel.has(i.id)).slice().sort((a,b) => a.createdAt - b.createdAt); }
-function buildPrint(items, o){
-  const today = fmtDate(Date.now());
-  if (!items.length) return `<h1>数学错题集</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
-  let h = `<h1>数学错题集</h1><div class="pinfo">整理日期 ${today}　·　共 ${items.length} 题　·　姓名 ________　班级 ________</div>`;
-  items.forEach((a, n) => {
-    const m = a.motherProblem || {};
-    h += `<div class="pi"><h2><span class="no">${n+1}</span>${esc(a.title)}<span class="tag">${esc(a.topic || '')}</span><span class="tag e">${esc(a.errorType || '')}</span><span class="tag">${fmtDate(a.createdAt)}</span></h2>
-      <div class="blk"><b>原题</b><div><p>${tx(a.question)}</p>${o.photo && a.image ? `<img src="${a.image}" alt="">` : ''}</div></div>`;
-    if (o.sol) {
-      h += `<div class="blk"><b>错因</b><div><p>【${esc(a.errorType)}】${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
-      <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.statement)}</p><p>通法：${tx(m.method)}</p><p>突破口：${tx(m.keyIdea)}</p></div></div>
-      <div class="blk"><b>正解</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}</li>`).join('')}</ol><p>答案：${tx(a.answer)}</p></div></div>
-      <div class="blk"><b>归纳</b><div><p><strong>${tx(a.summary)}</strong></p>${(a.pitfalls||[]).length ? `<p>易错：${(a.pitfalls||[]).map(tx).join('；')}</p>` : ''}</div></div>`;
-    }
-    h += `<div class="blk"><b>巩固</b><div>${(a.practice||[]).map((p,k) => `<p>（${k+1}）${tx(p.question)}</p>${o.space ? '<div class="lines"></div>' : ''}${!o.ans ? `<p>答案：${tx(p.answer)}　${tx(p.solution)}</p>` : ''}`).join('')}</div></div></div>`;
+let paperTab = 'q', printSrc = 'items';
+function drillGroups(d){ const groups = []; d.questions.forEach(q => { let g = groups.find(x => x.kp === q.kp); if (!g) groups.push(g = { kp: q.kp, qs: [] }); g.qs.push(q); }); return groups; }
+const CN = '一二三四五六七八九十';
+function drillQ(d, o){
+  let h = `<h1>${esc(d.title || '专项巩固卷')}</h1><div class="pinfo">${fmtDate(d.createdAt)}　·　共 ${d.questions.length} 题　·　姓名 ________　用时 ______　得分 ______</div>`;
+  let n = 0;
+  drillGroups(d).forEach((g, gi) => {
+    h += `<h3 class="part">${CN[gi] || gi+1}、${esc(g.kp)}</h3>`;
+    g.qs.forEach(q => { n++; h += `<div class="pi q"><div class="qn">${n}.</div><div class="qb"><p>${tx(q.question)}${q.level ? `<span class="from">（${esc(q.level)}）</span>` : ''}</p>${o.space ? '<div class="lines"></div>' : ''}</div></div>`; });
   });
-  if (o.ans) {
-    h += `<div class="anssec"><h2>参考答案</h2>${items.map((a,n) => `<div class="blk"><b>第 ${n+1} 题</b><div>${(a.practice||[]).map((p,k) => `<p>（${k+1}）答案：${tx(p.answer)}。${tx(p.solution)}</p>`).join('')}</div></div>`).join('')}</div>`;
+  return h;
+}
+function drillA(d, o){
+  let h = `<h1>参考答案</h1><div class="pinfo">${esc(d.title || '专项巩固卷')}　·　${fmtDate(d.createdAt)}　·　校对用</div>`;
+  let n = 0;
+  drillGroups(d).forEach((g, gi) => {
+    h += `<h3 class="part">${CN[gi] || gi+1}、${esc(g.kp)}</h3>`;
+    g.qs.forEach(q => { n++; h += `<div class="pi a"><div class="qn">${n}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(q.answer)}</strong></p>${o.detail ? `<p class="sol">${tx(q.solution)}</p>` : ''}</div></div>`; });
+  });
+  return h;
+}
+function headHTML(title, items, isAns){
+  return `<h1>${title}</h1><div class="pinfo">${fmtDate(Date.now())}　·　错题 ${items.length} 道 + 巩固 ${items.reduce((n,a) => n + (a.practice||[]).length, 0)} 道${isAns ? '　·　校对用' : '　·　姓名 ________　用时 ______　得分 ______'}</div>`;
+}
+function tagsHTML(a){ return `<span class="tag">${esc(a.topic || '')}</span>`; }
+/* 练习卷：只有题目，原题与巩固题分开，不含任何答案 */
+function buildQuestions(items, o){
+  if (!items.length) return `<h1>数学错题练习</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
+  let h = headHTML('数学错题练习', items, false);
+  h += `<h3 class="part">一、错题重做</h3>`;
+  items.forEach((a, n) => {
+    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(a.question)}</p>
+      ${o.photo && a.image ? `<img src="${a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
+  });
+  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
+  if (prac.length) {
+    h += `<h3 class="part">二、巩固练习</h3>`;
+    prac.forEach((x, k) => {
+      h += `<div class="pi q"><div class="qn">${k+1}.</div><div class="qb"><p>${tx(x.p.question)}<span class="from">（错题 ${x.from} 同类）</span></p>${o.space ? '<div class="lines"></div>' : ''}</div></div>`;
+    });
   }
   return h;
 }
-const popts = () => ({ photo: $('#optPhoto').checked, sol: $('#optSol').checked, space: $('#optSpace').checked, ans: $('#optAns').checked });
+/* 答案卷：做完后对照校对 */
+function buildAnswers(items, o){
+  if (!items.length) return `<h1>参考答案</h1><div class="pinfo">还没有选中错题。</div>`;
+  let h = headHTML('参考答案', items, true);
+  h += `<h3 class="part">一、错题重做</h3>`;
+  items.forEach((a, n) => {
+    const m = a.motherProblem || {};
+    h += `<div class="pi a"><div class="qn">${n+1}.</div><div class="qb">
+      <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}<span class="tag e">${esc(a.errorType || '')}</span></p>`;
+    if (o.detail) {
+      h += `<div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
+      <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
+      <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}</li>`).join('')}</ol></div></div>
+      <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div>`;
+    }
+    h += `</div></div>`;
+  });
+  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push(p)));
+  if (prac.length) {
+    h += `<h3 class="part">二、巩固练习</h3>`;
+    prac.forEach((p, k) => {
+      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong></p>${o.detail ? `<p class="sol">${tx(p.solution)}</p>` : ''}</div></div>`;
+    });
+  }
+  return h;
+}
+const popts = () => ({ photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
+  const drill = getDrill();
+  if (printSrc === 'drill' && !drill) printSrc = 'items';
+  document.querySelectorAll('#psrc [data-src]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.src === printSrc)); if (b.dataset.src === 'drill') b.disabled = !drill; });
+  $('#pSelBox').hidden = printSrc !== 'items'; $('#optPhotoRow').hidden = printSrc !== 'items';
+  $('#pDrillInfo').hidden = printSrc !== 'drill';
+  $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
+  document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
+  if (printSrc === 'drill') {
+    $('#pDrillInfo').innerHTML = `<p style="margin:0"><b>${esc(drill.title)}</b></p><p class="hint" style="margin:2px 0 0">${fmtDate(drill.createdAt)} 生成 · ${drill.questions.length} 题 · ${esc((drill.kps || []).join('、'))}</p><p class="hint">要换一套题，去“薄弱点”重新生成。</p>`;
+    $('#doPrint').disabled = false;
+    const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? drillQ(drill, popts()) : drillA(drill, popts());
+    return typeset(pv);
+  }
   if (!state.printSel) state.printSel = new Set(state.items.filter(i => !i.mastered).map(i => i.id));
   for (const id of [...state.printSel]) if (!state.items.some(i => i.id === id)) state.printSel.delete(id);
   $('#plist').innerHTML = state.items.length ? state.items.map(i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} <span class="chip ${i.mastered ? 'ok' : 'todo'}">${i.mastered ? '已掌握' : '未掌握'}</span></span></label>`).join('')
     : '<p class="hint">错题集里还没有题目。</p>';
   $('#doPrint').disabled = !state.printSel.size;
-  const pv = $('#preview'); pv.innerHTML = buildPrint(printItems(), popts()); return typeset(pv);
+  $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
+  document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
+  const items = printItems(), o = popts();
+  const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? buildQuestions(items, o) : buildAnswers(items, o);
+  return typeset(pv);
 }
+document.querySelectorAll('#psrc [data-src]').forEach(b => b.addEventListener('click', () => { printSrc = b.dataset.src; renderPrint(); }));
+document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener('click', () => { paperTab = b.dataset.paper; renderPrint(); }));
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
-['#optPhoto','#optSol','#optSpace','#optAns'].forEach(s => $(s).addEventListener('change', renderPrint));
+['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
 $('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.map(i => i.id)); renderPrint(); });
 $('#selNone').addEventListener('click', () => { state.printSel = new Set(); renderPrint(); });
 $('#selTodo').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !i.mastered).map(i => i.id)); renderPrint(); });
@@ -505,12 +578,379 @@ $('#doPrint').addEventListener('click', async () => {
   window.print();
 });
 
+/* ---------- 试卷改错 ---------- */
+const exam = { pages: [], found: [], detecting: false, running: false, ctrl: null };
+const pageLabel = n => exam.pages.length > 1 ? `第${n+1}页 ` : '';
+function setEStatus(msg, err){ const s = $('#estatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); }
+async function addExamFiles(files){
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue;
+    try {
+      const img = await loadImg(f);
+      exam.pages.push({ img, thumb: scale(img, 300).toDataURL('image/jpeg', .7) });
+    } catch { setEStatus('有一张图片打不开，换成 JPG 或 PNG 再试', true); }
+  }
+  renderExamPages();
+}
+function renderExamPages(){
+  $('#epages').innerHTML = exam.pages.map((p, i) => `
+    <figure class="epage"><img src="${p.thumb}" alt="试卷第${i+1}页"><figcaption>第 ${i+1} 页</figcaption>
+    <button class="x" data-del="${i}" aria-label="删除第${i+1}页" ${exam.detecting || exam.running ? 'disabled' : ''}>×</button></figure>`).join('');
+  $('#edetect').disabled = !exam.pages.length || exam.detecting || exam.running;
+}
+$('#efile').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
+const edrop = $('#edrop');
+edrop.addEventListener('dragover', e => { e.preventDefault(); edrop.classList.add('over'); });
+edrop.addEventListener('dragleave', () => edrop.classList.remove('over'));
+edrop.addEventListener('drop', e => { e.preventDefault(); edrop.classList.remove('over'); addExamFiles([...e.dataTransfer.files]); });
+$('#epages').addEventListener('click', e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  const i = +b.dataset.del; exam.pages.splice(i, 1);
+  exam.found = exam.found.filter(f => f.page !== i).map(f => ({ ...f, page: f.page > i ? f.page - 1 : f.page }));
+  renderExamPages(); renderExam();
+});
+
+const DETECT = `这是学生做过、已经批改或自己标记过的一页数学试卷/作业。
+请找出这一页里所有【被标记为做错】的题：被笔圈出来的、打了叉（×）的、扣了分的、旁边写了订正的。没有任何标记的题不要列出，做对（打勾）的题也不要列出。
+只输出一个 JSON 对象，不要其他文字：
+{"wrong":[{"no":"题号，如 7 或 12(2)","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生原来写的答案或错误结果，看不清就写空字符串","mark":"标记方式：圈/叉/扣分/订正/其他"}]}
+要求：
+- 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 按题号从小到大排列。
+- JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。
+- 如果这一页没有任何做错的标记，输出 {"wrong":[]}。`;
+
+async function detect(){
+  if (!exam.pages.length) return;
+  if (!getSettings().key) { setEStatus(errText({ code:'nokey' }), true); openSettings(); return; }
+  exam.detecting = true; exam.ctrl = new AbortController(); renderExamPages();
+  $('#estop').hidden = false; setEStatus('');
+  const found = [];
+  try {
+    for (let i = 0; i < exam.pages.length; i++) {
+      $('#eprog').textContent = `正在识别${exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷'}…`;
+      renderExam();
+      const url = scale(exam.pages[i].img, 2000).toDataURL('image/jpeg', .85);
+      const raw = await callLLM(DETECT + `\n学生年级：${$('#grade').value}。`, url, { signal: exam.ctrl.signal,
+        onText: (t, th) => { $('#eprog').textContent = `正在识别${exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷'}…（${t ? '已写出 ' + t.length + ' 字' : th ? '思考中' : '读图中'}）`; } });
+      const j = parseJSON(raw);
+      for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: null, status: '' });
+    }
+    exam.found = found;
+    setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
+  } catch (err) {
+    if (found.length) exam.found = found;
+    setEStatus(errText(err), true);
+  } finally {
+    exam.detecting = false; exam.ctrl = null; $('#estop').hidden = true; $('#eprog').textContent = '';
+    renderExamPages(); renderExam();
+  }
+}
+$('#edetect').addEventListener('click', detect);
+$('#estop').addEventListener('click', () => exam.ctrl && exam.ctrl.abort());
+
+const STAT_TXT = { queue:'排队中', ana:'分析中…', prac:'出巩固题…', done:'已加入错题集', err:'失败' };
+function renderExam(){
+  const el = $('#elist');
+  if (exam.detecting && !exam.found.length) {
+    el.innerHTML = `<div class="sheet"><div class="loading"><div class="pen"></div><b>正在找错题…</b><div>一页大约需要 30 秒到 1 分钟</div></div></div>`; return;
+  }
+  if (!exam.found.length) {
+    el.innerHTML = `<div class="howto">
+      <h3>整张试卷一次改完</h3>
+      <ol>
+        <li><b>先标记</b>用笔把做错的题圈出来或打叉。老师批改过的试卷可以直接拍。</li>
+        <li><b>拍整页</b>一页拍一张，平铺、光线均匀，能看清字就行，可以多页一起上传。</li>
+        <li><b>核对</b>识别出的错题会列在这里，题目文字可以修改，没认出的可以手动添加。</li>
+        <li><b>加入错题集</b>勾选的题会逐道分析错因、母题和解法，并各出 2 道巩固题。</li>
+      </ol></div>`;
+    return;
+  }
+  const sel = exam.found.filter(f => f.sel && f.status !== 'done');
+  const done = exam.found.filter(f => f.status === 'done').length;
+  el.innerHTML = `<div class="ehead"><b>识别到 ${exam.found.length} 道错题</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
+    exam.found.map(f => {
+      const lock = exam.running || f.status === 'done';
+      return `<div class="ecard ${f.status}" data-id="${f.id}">
+        <div class="ecard-h">
+          <label class="echk"><input type="checkbox" data-f="sel" ${f.sel ? 'checked' : ''} ${lock ? 'disabled' : ''}> <b>${pageLabel(f.page)}第 ${esc(f.no || '?')} 题</b></label>
+          ${f.mark ? `<span class="chip err">${esc(f.mark)}</span>` : ''}
+          ${f.status ? `<span class="chip ${f.status === 'done' ? 'ok' : f.status === 'err' ? 'err' : 'todo'}">${STAT_TXT[f.status]}</span>` : ''}
+          <span style="flex:1"></span>
+          ${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
+        </div>
+        <div class="ecard-b">
+          <div class="eprev">${tx(f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
+          ${lock ? '' : `<details class="eedit"><summary>修改题目文字</summary>
+            <textarea data-f="question" rows="3">${esc(f.question)}</textarea>
+            <label class="lbl">原作答（可选）</label><input type="text" data-f="studentAnswer" value="${esc(f.studentAnswer)}"></details>`}
+          <div class="row" style="margin-top:6px">
+            ${f.crop ? `<img class="ecrop" src="${f.crop}" alt="配图">` : ''}
+            ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '重新框选' : '框选这道题的图'}</button>`}
+            ${f.status === 'err' ? `<span class="status err" style="margin:0">${esc(f.err || '')}</span><button class="btn sm" data-act="retry">重试</button>` : ''}
+          </div>
+        </div></div>`;
+    }).join('') +
+    `<div class="eadd"><b>漏了题？手动添加</b>
+      <div class="row">
+        ${exam.pages.length > 1 ? `<select id="addPage">${exam.pages.map((_, i) => `<option value="${i}">第 ${i+1} 页</option>`).join('')}</select>` : ''}
+        <input type="text" id="addNo" placeholder="题号" style="width:80px">
+        <input type="text" id="addQ" placeholder="题目文字（可只写题号，之后框选配图）" style="flex:1;min-width:160px">
+        <button class="btn sm" data-act="add">添加</button>
+      </div></div>
+    <div class="efoot">
+      <button class="btn primary" data-act="run" ${!sel.length || exam.running ? 'disabled' : ''}>${exam.running ? '正在分析…' : `分析选中的 ${sel.length} 道并加入错题集`}</button>
+      ${exam.running ? `<button class="btn" data-act="stoprun">停止</button>` : ''}
+      ${done ? `<button class="btn" data-act="gobook">去错题集</button><button class="btn" data-act="goweak">看薄弱点</button>` : ''}
+      <p class="hint">每道题约需半分钟，同时分析 2 道。配了框选图的题分析更准；没配图的会把整页照片一起发给模型。</p>
+    </div>`;
+  typeset(el);
+}
+const elist = $('#elist');
+elist.addEventListener('input', e => {
+  const k = e.target.dataset.f; if (!k || k === 'sel') return;
+  const f = exam.found.find(x => x.id === e.target.closest('.ecard')?.dataset.id); if (f) f[k] = e.target.value;
+});
+elist.addEventListener('change', e => {
+  const k = e.target.dataset.f; const f = exam.found.find(x => x.id === e.target.closest('.ecard')?.dataset.id);
+  if (!f) return;
+  if (k === 'sel') { f.sel = e.target.checked; renderExam(); }
+  if (k === 'question') renderExam();
+});
+elist.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act, f = exam.found.find(x => x.id === b.closest('.ecard')?.dataset.id);
+  if (act === 'rm' && f) { exam.found = exam.found.filter(x => x !== f); renderExam(); }
+  if (act === 'crop' && f) openCrop(f);
+  if (act === 'retry' && f) { f.status = ''; f.err = ''; f.sel = true; runExam(); }
+  if (act === 'add') {
+    const no = $('#addNo').value.trim(), q = $('#addQ').value.trim();
+    if (!no && !q) return;
+    exam.found.push({ id: uid(), page: +($('#addPage')?.value || 0), no: no || '?', question: q, studentAnswer: '', mark: '手动添加', sel: true, crop: null, status: '' });
+    exam.found.sort((a, b) => a.page - b.page || (parseFloat(a.no) || 0) - (parseFloat(b.no) || 0));
+    renderExam();
+  }
+  if (act === 'run') runExam();
+  if (act === 'stoprun') { exam.stop = true; exam.ctrl && exam.ctrl.abort(); }
+  if (act === 'gobook') setView('book');
+  if (act === 'goweak') setView('weak');
+});
+
+async function analyzeExamItem(f, signal){
+  const grade = $('#grade').value;
+  let prompt = `你正在帮学生整理数学错题本。\n学生年级：${grade}。\n`;
+  prompt += f.crop ? `附图是这道错题的局部截图。\n` : `附图是一整页试卷，只分析其中的第 ${f.no} 题，其他题不要管。\n`;
+  if (f.question) prompt += `题目文字（已识别，若与图片不符以图片为准）：${f.question}\n`;
+  if (f.studentAnswer) prompt += `学生原作答：${f.studentAnswer}\n`;
+  prompt += `\n请：确认题目 → 诊断错因 → 归纳出这道题背后的母题与通法 → 给出规范完整的解题过程 → 一句话总结。\n\n` + FORMAT;
+  const img = f.crop || scale(exam.pages[f.page].img, 2000).toDataURL('image/jpeg', .85);
+  const a = parseJSON(await callLLM(prompt, img, { signal }));
+  if (!a || a.error) throw { code:'unreadable', message: a?.error || '没有识别到这道题' };
+  if (!Array.isArray(a.solution)) a.solution = [];
+  if (!Array.isArray(a.knowledgePoints)) a.knowledgePoints = [];
+  a.grade = a.grade || grade;
+  return a;
+}
+async function runExam(){
+  if (exam.running) return;
+  if (!getSettings().key) { setEStatus(errText({ code:'nokey' }), true); openSettings(); return; }
+  const queue = exam.found.filter(f => f.sel && f.status !== 'done');
+  if (!queue.length) return;
+  queue.forEach(f => { f.status = 'queue'; f.err = ''; });
+  exam.running = true; exam.stop = false; exam.ctrl = new AbortController(); renderExam(); renderExamPages();
+  const worker = async () => {
+    while (!exam.stop) {
+      const f = queue.find(x => x.status === 'queue'); if (!f) return;
+      f.status = 'ana'; renderExam();
+      try {
+        const a = await analyzeExamItem(f, exam.ctrl.signal);
+        f.status = 'prac'; renderExam();
+        try { a.practice = await regenPractice(a); } catch { a.practice = []; }
+        await store.add({ ...a, image: f.crop || null, source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false });
+        f.status = 'done';
+      } catch (err) {
+        f.status = 'err'; f.err = errText(err);
+      }
+      renderExam();
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  queue.forEach(f => { if (f.status === 'queue') f.status = ''; });
+  exam.running = false; exam.ctrl = null; renderExam(); renderExamPages();
+  const n = queue.filter(f => f.status === 'done').length;
+  setEStatus(`已把 ${n} 道题加入错题集${queue.some(f => f.status === 'err') ? '，有题目失败了，可以点“重试”' : ''}。`, queue.some(f => f.status === 'err'));
+}
+
+/* 框选配图 */
+const cropDlg = $('#cropDlg'), ccv = $('#cropCanvas');
+let cropTarget = null, cropRect = null, cropScale = 1, dragStart = null;
+function openCrop(f){
+  cropTarget = f; cropRect = null;
+  const img = exam.pages[f.page].img;
+  const maxW = Math.min(window.innerWidth - 48, 900), maxH = window.innerHeight - 190;
+  cropScale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1);
+  ccv.width = Math.round(img.naturalWidth * cropScale); ccv.height = Math.round(img.naturalHeight * cropScale);
+  $('#cropTitle').textContent = `框选${pageLabel(f.page)}第 ${f.no} 题`;
+  drawCrop(); $('#cropOk').disabled = true;
+  cropDlg.showModal ? cropDlg.showModal() : cropDlg.setAttribute('open', '');
+}
+function drawCrop(){
+  const g = ccv.getContext('2d'), img = exam.pages[cropTarget.page].img;
+  g.drawImage(img, 0, 0, ccv.width, ccv.height);
+  if (!cropRect) return;
+  const { x, y, w, h } = cropRect;
+  g.fillStyle = 'rgba(10,14,25,.45)';
+  g.fillRect(0, 0, ccv.width, y); g.fillRect(0, y + h, ccv.width, ccv.height - y - h);
+  g.fillRect(0, y, x, h); g.fillRect(x + w, y, ccv.width - x - w, h);
+  g.strokeStyle = '#C8372D'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+}
+const cpos = e => { const r = ccv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ccv.width / r.width, y: (e.clientY - r.top) * ccv.height / r.height }; };
+ccv.addEventListener('pointerdown', e => { ccv.setPointerCapture(e.pointerId); dragStart = cpos(e); cropRect = null; e.preventDefault(); });
+ccv.addEventListener('pointermove', e => {
+  if (!dragStart) return; const p = cpos(e);
+  cropRect = { x: Math.max(0, Math.min(dragStart.x, p.x)), y: Math.max(0, Math.min(dragStart.y, p.y)), w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+  drawCrop();
+});
+ccv.addEventListener('pointerup', () => { dragStart = null; $('#cropOk').disabled = !(cropRect && cropRect.w > 12 && cropRect.h > 12); });
+$('#cropOk').addEventListener('click', () => {
+  if (!cropRect || !cropTarget) return;
+  const img = exam.pages[cropTarget.page].img, k = 1 / cropScale;
+  const sx = cropRect.x * k, sy = cropRect.y * k, sw = cropRect.w * k, sh = cropRect.h * k;
+  const m = Math.min(1, 1400 / Math.max(sw, sh));
+  const c = document.createElement('canvas'); c.width = Math.round(sw * m); c.height = Math.round(sh * m);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  cropTarget.crop = c.toDataURL('image/jpeg', .82);
+  cropDlg.close(); renderExam();
+});
+$('#cropCancel').addEventListener('click', () => cropDlg.close());
+
+/* ---------- 薄弱点 ---------- */
+const weak = { busy: false, drillBusy: false };
+function getReport(){ try { return JSON.parse(lsGet('cuoti-report') || 'null'); } catch { return null; } }
+function getDrill(){ try { return JSON.parse(lsGet('cuoti-drill') || 'null'); } catch { return null; } }
+function kpStats(){
+  const m = new Map();
+  for (const it of state.items) for (const k of (it.knowledgePoints?.length ? it.knowledgePoints : [it.topic || '未分类'])) {
+    const s = m.get(k) || { name: k, n: 0, todo: 0, types: {} };
+    s.n++; if (!it.mastered) s.todo++; s.types[it.errorType] = (s.types[it.errorType] || 0) + 1; m.set(k, s);
+  }
+  return [...m.values()].sort((a, b) => b.todo - a.todo || b.n - a.n);
+}
+function bars(rows, max){
+  return rows.map(r => `<div class="bar"><span class="bl">${esc(r.name)}</span><span class="bt"><span class="bf" style="width:${Math.max(4, r.v / max * 100)}%"></span></span><span class="bv">${r.v}${r.sub ? `<small>${r.sub}</small>` : ''}</span></div>`).join('');
+}
+function renderWeak(){
+  const el = $('#weakBody'), items = state.items;
+  if (!items.length) {
+    el.innerHTML = `<div class="empty"><b>还没有错题</b>先在“单题分析”或“试卷改错”里加入错题，这里会按知识点统计哪里最薄弱。</div>`; return;
+  }
+  const kps = kpStats().slice(0, 10), maxK = Math.max(...kps.map(k => k.n));
+  const tc = {}; items.forEach(i => tc[i.errorType || '未标注'] = (tc[i.errorType || '未标注'] || 0) + 1);
+  const types = Object.entries(tc).sort((a, b) => b[1] - a[1]).map(([name, v]) => ({ name, v }));
+  const rep = getReport(), drill = getDrill();
+  const repStale = rep && rep.count !== items.length;
+  const points = rep?.weakPoints?.length ? rep.weakPoints.map(w => w.name) : kps.slice(0, 5).map(k => k.name);
+  el.innerHTML = `
+  <div class="wgrid">
+    <div class="panel"><h2>知识点错题分布</h2><p class="hint" style="margin:-6px 0 10px">数字是错题数，括号里是还没掌握的</p>
+      ${bars(kps.map(k => ({ name: k.name, v: k.n, sub: `（${k.todo}）` })), maxK)}</div>
+    <div class="panel"><h2>错因分布</h2>${bars(types, Math.max(...types.map(t => t.v)))}</div>
+  </div>
+  <div class="panel mt">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">诊断报告</h2>
+      <button class="btn ${rep ? '' : 'primary'}" id="genRep" ${weak.busy ? 'disabled' : ''}>${weak.busy ? '正在分析…' : rep ? '重新诊断' : '生成诊断报告'}</button></div>
+    <div id="repBody">${weak.busy ? '<div class="pwait"><span class="pen sm"></span>正在汇总全部错题，找出最薄弱的知识点…</div>' : rep ? repHTML(rep, repStale) : `<p class="hint">根据错题集里的 ${items.length} 道题，找出最薄弱的知识点、做题习惯上的问题，并给出接下来的练习建议。</p>`}</div>
+    <div class="status" id="wstatus" role="status"></div>
+  </div>
+  <div class="panel mt">
+    <h2>专项巩固卷</h2>
+    <p class="hint" style="margin-top:-6px">针对薄弱知识点出一套新题，可以在“打印”里打成练习卷和答案卷。</p>
+    <span class="lbl">选择知识点</span>
+    <div class="kpick">${points.map((p, i) => `<label><input type="checkbox" class="kp" value="${esc(p)}" ${i < 3 ? 'checked' : ''}> ${esc(p)}</label>`).join('')}</div>
+    <div class="row mt">
+      <label class="hint" style="margin:0" for="perKp">每个知识点</label>
+      <select id="perKp" style="width:auto"><option value="2">2 题</option><option value="3" selected>3 题</option><option value="4">4 题</option></select>
+      <button class="btn blue" id="genDrill" ${weak.drillBusy ? 'disabled' : ''}>${weak.drillBusy ? '正在出题…' : '生成巩固卷'}</button>
+      ${drill ? `<button class="btn" id="goDrillPrint">去打印</button>` : ''}
+    </div>
+    <div class="status" id="dstatus" role="status"></div>
+    ${drill ? `<div class="drillprev"><b>${esc(drill.title)}</b><span class="hint">　${fmtDate(drill.createdAt)} · ${drill.questions.length} 题</span>
+      <ol>${drill.questions.map(q => `<li><span class="chip">${esc(q.kp)}</span> ${q.level ? `<span class="chip ${q.level === '提高' ? 'todo' : 'ok'}">${esc(q.level)}</span>` : ''} ${tx(q.question)}</li>`).join('')}</ol></div>` : ''}
+  </div>`;
+  typeset(el);
+}
+function repHTML(r, stale){
+  const lv = { '严重':'err', '中等':'todo', '轻微':'ok' };
+  return `${stale ? `<p class="setbar" style="margin:0 0 10px">错题集有变化（报告基于 ${r.count} 道，现在 ${state.items.length} 道），可以点“重新诊断”更新。</p>` : ''}
+    <p class="hint" style="margin-top:0">${fmtDate(r.createdAt)} · 基于 ${r.count} 道错题</p>
+    <p class="summary" style="margin:6px 0 14px">${tx(r.overview)}</p>
+    <div class="wpts">${(r.weakPoints || []).map(w => `<div class="wpt">
+      <div class="row"><b>${esc(w.name)}</b><span class="chip ${lv[w.level] || 'todo'}">${esc(w.level || '')}</span></div>
+      <p>${tx(w.why)}</p><p><span class="plabel" style="margin:0!important">怎么补</span>　${tx(w.advice)}</p>
+      ${w.items?.length ? `<p class="hint" style="margin:0">相关错题：${w.items.map(n => esc(state.items.find(x => x.id === r.ids?.[n-1])?.title || ('#' + n))).join('、')}</p>` : ''}</div>`).join('')}</div>
+    ${r.habits?.length ? `<p class="plabel">做题习惯</p><ul class="pit">${r.habits.map(h => `<li>${tx(h)}</li>`).join('')}</ul>` : ''}
+    ${r.plan?.length ? `<p class="plabel">接下来一周</p><ol class="pit">${r.plan.map(h => `<li>${tx(h)}</li>`).join('')}</ol>` : ''}`;
+}
+async function genReport(){
+  if (!getSettings().key) { openSettings(); return; }
+  const items = state.items.slice(0, 80);
+  const list = items.map((it, i) => `${i+1}. 【${it.mastered ? '已掌握' : '未掌握'}】${it.title}｜章节：${it.topic || ''}｜知识点：${(it.knowledgePoints || []).join('、')}｜错因：${it.errorType}｜${it.summary || ''}`).join('\n');
+  const prompt = `下面是一名${$('#grade').value}学生数学错题本里的 ${items.length} 道错题（编号、是否已掌握、题目名、章节、知识点、错因类型、一句话归纳）：
+${list}
+
+请像经验丰富的数学老师一样做学情诊断：合并相近的知识点，找出最薄弱的 3-5 个（未掌握的、反复出错的优先），分析原因，并给出具体可执行的补救建议。
+只输出 JSON，不要其他文字：
+{"overview":"2-3句整体判断","weakPoints":[{"name":"知识点名称（简短）","level":"严重/中等/轻微","items":[相关错题编号],"why":"为什么会错，结合错因说明（1-2句）","advice":"怎么补，具体到练什么、怎么练（1-2句）"}],"habits":["做题习惯上的问题，没有就空数组"],"plan":["接下来一周每天能做的具体练习安排，3-5条"]}
+数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。`;
+  weak.busy = true; renderWeak();
+  try {
+    const r = parseJSON(await callLLM(prompt, null));
+    if (!r || !Array.isArray(r.weakPoints)) throw { code:'invalid_json' };
+    r.order = items.map((_, i) => i + 1); r.ids = items.map(i => i.id);
+    r.count = state.items.length; r.createdAt = Date.now();
+    lsSet('cuoti-report', JSON.stringify(r));
+  } catch (err) { weak.busy = false; renderWeak(); $('#wstatus').textContent = errText(err); $('#wstatus').classList.add('err'); return; }
+  weak.busy = false; renderWeak();
+}
+async function genDrill(){
+  const pts = [...document.querySelectorAll('.kp:checked')].map(c => c.value);
+  if (!pts.length) { $('#dstatus').textContent = '先勾选至少一个知识点'; $('#dstatus').classList.add('err'); return; }
+  if (!getSettings().key) { openSettings(); return; }
+  const per = +$('#perKp').value;
+  const ctx = pts.map(p => {
+    const rel = state.items.filter(i => (i.knowledgePoints || []).includes(p) || i.topic === p).slice(0, 4);
+    return `- ${p}${rel.length ? '（学生在这类题上的问题：' + rel.map(i => `${i.errorType}，${i.summary}`).join('；') + '）' : ''}`;
+  }).join('\n');
+  const prompt = `为一名${$('#grade').value}学生出一套数学专项巩固卷。针对以下薄弱知识点，每个知识点出 ${per} 道题，由易到难，前面是“基础”、后面是“提高”，题型贴近国内课本和考试，要能针对学生的错因：
+${ctx}
+
+每道题都要自己完整验算，保证题目条件自洽、答案正确。
+只输出 JSON，不要其他文字：
+{"title":"巩固卷标题（不超过14字）","questions":[{"kp":"所属知识点（用上面的名称）","level":"基础/提高","question":"题目","answer":"答案","solution":"简要解析（2-4句）"}]}
+数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。`;
+  weak.drillBusy = true; renderWeak(); $('#dstatus').textContent = '';
+  try {
+    const d = parseJSON(await callLLM(prompt, null));
+    if (!d || !Array.isArray(d.questions) || !d.questions.length) throw { code:'invalid_json' };
+    d.createdAt = Date.now(); d.kps = pts;
+    lsSet('cuoti-drill', JSON.stringify(d));
+    weak.drillBusy = false; renderWeak();
+    $('#dstatus').textContent = `已生成 ${d.questions.length} 道题，可以点“去打印”。`;
+  } catch (err) { weak.drillBusy = false; renderWeak(); $('#dstatus').textContent = errText(err); $('#dstatus').classList.add('err'); }
+}
+$('#weakBody').addEventListener('click', e => {
+  if (e.target.closest('#genRep')) genReport();
+  if (e.target.closest('#genDrill')) genDrill();
+  if (e.target.closest('#goDrillPrint')) { printSrc = 'drill'; setView('print'); }
+});
+
 /* ---------- boot ---------- */
 (async () => {
   refreshKeyBar();
   renderResult();
   await store.load();
   renderBook();
-  const h = (location.hash || '').slice(1); if (['book','print'].includes(h)) setView(h);
+  const h = (location.hash || '').slice(1); if (VIEWS.includes(h) && h !== 'analyze') setView(h);
 })();
 })();
