@@ -244,6 +244,23 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
 .drillprev{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
 .drillprev ol{padding-left:1.4em;display:grid;gap:6px}
 .mt{margin-top:14px}
+
+.iconbtn.prof{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.iconbtn.prof small{color:var(--muted);font-size:12px}
+.pdot{width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;display:inline-grid;place-items:center;font-size:12px;font-weight:700}
+.plist2{display:grid;gap:8px}
+.prow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.prow.cur{border-color:var(--green);background:var(--green-soft)}
+.prow input{flex:1;min-width:90px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.prow select{width:auto;padding:4px 8px}
+.qprev{margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:var(--paper);line-height:1.9;overflow-x:auto}
+.egrade{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted);margin-top:4px}
+.egrade .why{flex-basis:100%;color:var(--red)}
+.ecard.v-unsure .egrade .why{color:var(--amber)}
+.ecard.v-right{opacity:.9}
+.eright{margin:4px 0 10px}
+.eright>summary{cursor:pointer;color:var(--green);font-weight:500;padding:6px 0}
+.tok{color:var(--green)} .terr{color:var(--red)} .tun{color:var(--amber)}
 #printRoot{display:none}
 @media print{
   body{background:#fff!important;background-image:none!important}
@@ -288,6 +305,7 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
         <button class="tab" role="tab" aria-selected="false" data-view="weak">薄弱点</button>
         <button class="tab" role="tab" aria-selected="false" data-view="print">打印</button>
       </nav>
+      <button class="iconbtn prof" id="profBtn" title="切换孩子">孩子</button>
       <button class="iconbtn" id="openSet">设置</button>
     </div>
   </header>
@@ -309,8 +327,10 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
         </select>
         <label class="lbl" for="note">补充说明（可选）</label>
         <textarea id="note" placeholder="例如：我算出来是 9；或者只看第 3 小题"></textarea>
-        <label class="lbl" for="qtext">没有照片？直接输入题目</label>
-        <textarea id="qtext" placeholder="在这里粘贴或输入题目文字"></textarea>
+        <label class="lbl" for="qtext">题目文字（可选）</label>
+        <textarea id="qtext" placeholder="没有照片可以直接输入；手写的题目可以拍照后点下面的按钮转成文字"></textarea>
+        <div class="row" style="margin-top:6px"><button class="btn sm" id="ocr" type="button">把照片转成文字</button><span class="hint" style="margin:0">适合手写的题目，转好后可以修改</span></div>
+        <div class="qprev" id="qprev" hidden></div>
         <div class="row mt">
           <button class="btn primary" id="go">开始分析</button>
           <button class="btn" id="stop" hidden>取消</button>
@@ -325,10 +345,11 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
   <section id="v-exam" hidden>
     <div class="grid2">
       <div class="panel">
-        <h2>上传试卷</h2>
+        <div class="seg" id="emode"><button data-mode="grade" aria-pressed="true">帮我批改</button><button data-mode="mark" aria-pressed="false">已经标好错题</button></div>
+        <p class="hint" id="emodeHint" style="margin:6px 0 12px"></p>
         <label class="drop" id="edrop" style="min-height:130px">
           <input type="file" id="efile" accept="image/*" multiple>
-          <div><b>拍试卷或选择图片</b>一页一张，可以多页一起选<br>先把错题圈出来或打叉</div>
+          <div><b>拍试卷或选择图片</b>一页一张，可以多页一起选<br><span id="edropTip">先把错题圈出来或打叉</span></div>
         </label>
         <div class="epages" id="epages"></div>
         <label class="lbl" for="egrade">年级</label>
@@ -395,6 +416,16 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
 </div>
 
 <div id="printRoot" class="pdoc"></div>
+
+<dialog id="profDlg">
+  <div class="dlg">
+    <h2>孩子</h2>
+    <p class="hint" style="margin-top:0">每个孩子有自己的错题集、薄弱点报告和巩固卷，年级也分开设置。</p>
+    <div id="profList" class="plist2"></div>
+    <div class="row mt"><button class="btn" id="profAdd" type="button">+ 添加孩子</button><span style="flex:1"></span><button class="btn ghost" id="profClose" type="button">关闭</button></div>
+    <div class="status" id="profStatus" role="status"></div>
+  </div>
+</dialog>
 
 <dialog id="cropDlg">
   <div class="dlg" style="padding:16px">

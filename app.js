@@ -85,29 +85,47 @@ const idb = (() => {
   return { all: () => run('readonly', s => s.getAll()), put: o => run('readwrite', s => s.put(o)), del: id => run('readwrite', s => s.delete(id)) };
 })();
 let idbOK = true;
-const sortItems = () => state.items.sort((a,b) => b.createdAt - a.createdAt);
+/* 多个孩子：每道错题带 profileId，界面只显示当前孩子的 */
+function loadProfiles(){
+  try { const p = JSON.parse(lsGet('cuoti-profiles') || 'null'); if (Array.isArray(p) && p.length) return p; } catch {}
+  return [{ id: 'p' + uid(), name: '孩子 1', grade: lsGet('cuoti-grade') || '初二' }];
+}
+let profiles = loadProfiles();
+let curPid = profiles.some(p => p.id === lsGet('cuoti-active')) ? lsGet('cuoti-active') : profiles[0].id;
+const saveProfiles = () => { lsSet('cuoti-profiles', JSON.stringify(profiles)); lsSet('cuoti-active', curPid); };
+saveProfiles();
+const curProfile = () => profiles.find(p => p.id === curPid) || profiles[0];
+state.all = [];
+const sortItems = () => { state.items = state.all.filter(i => i.profileId === curPid).sort((a,b) => b.createdAt - a.createdAt); };
 const store = {
-  async load(){ try { state.items = await idb.all() || []; } catch { idbOK = false; state.items = []; } sortItems(); },
-  async add(obj){ obj.id = obj.id || uid(); if (idbOK) await idb.put(obj); state.items.push(obj); sortItems(); afterChange(); },
-  async update(id, patch){ const it = state.items.find(i => i.id === id); if (!it) return; Object.assign(it, patch); if (idbOK) await idb.put(it); afterChange(); },
-  async remove(id){ if (idbOK) await idb.del(id); state.items = state.items.filter(i => i.id !== id); afterChange(); }
+  async load(){
+    try { state.all = await idb.all() || []; } catch { idbOK = false; state.all = []; }
+    for (const it of state.all) if (!it.profileId || !profiles.some(p => p.id === it.profileId)) { it.profileId = profiles[0].id; if (idbOK) await idb.put(it).catch(() => {}); }
+    sortItems();
+  },
+  async add(obj){ obj.id = obj.id || uid(); obj.profileId = obj.profileId || curPid; if (idbOK) await idb.put(obj); state.all.push(obj); sortItems(); afterChange(); },
+  async update(id, patch){ const it = state.all.find(i => i.id === id); if (!it) return; Object.assign(it, patch); if (idbOK) await idb.put(it); afterChange(); },
+  async remove(id){ if (idbOK) await idb.del(id); state.all = state.all.filter(i => i.id !== id); sortItems(); afterChange(); }
 };
 function afterChange(){ renderBook(); if (state.view === 'print') renderPrint(); if (state.view === 'weak') renderWeak(); }
 
 /* backup */
 $('#exp').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ app:'cuotiben', version:1, exportedAt: Date.now(), items: state.items })], { type:'application/json' });
+  const blob = new Blob([JSON.stringify({ app:'cuotiben', version:2, exportedAt: Date.now(), profiles, items: state.all })], { type:'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `错题本备份_${fmtDate(Date.now())}.json`;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  $('#bStatus').textContent = `已导出 ${state.items.length} 道错题。`;
+  $('#bStatus').textContent = `已导出 ${profiles.length} 个孩子的 ${state.all.length} 道错题。`;
 });
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return; const bs = $('#bStatus'); bs.classList.remove('err');
   try {
     const data = JSON.parse(await f.text()); const items = Array.isArray(data) ? data : data.items;
     if (!Array.isArray(items)) throw new Error('文件格式不对');
+    for (const p of (data.profiles || [])) if (p && p.id && !profiles.some(x => x.id === p.id)) profiles.push({ id: p.id, name: p.name || '孩子', grade: p.grade || '初二' });
+    saveProfiles(); renderProfileBtn();
     let n = 0; for (const it of items) { if (!it || !it.question) continue; it.id = it.id || uid();
-      if (!state.items.some(x => x.id === it.id)) { if (idbOK) await idb.put(it); state.items.push(it); n++; } }
+      if (!it.profileId || !profiles.some(p => p.id === it.profileId)) it.profileId = curPid;
+      if (!state.all.some(x => x.id === it.id)) { if (idbOK) await idb.put(it); state.all.push(it); n++; } }
     sortItems(); afterChange(); bs.textContent = `导入了 ${n} 道新错题（重复的已跳过）。`;
   } catch (err) { bs.textContent = '导入失败：' + (err.message || err); bs.classList.add('err'); }
   e.target.value = '';
@@ -228,13 +246,13 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f) { setView('analyze'); takeFile(f); } });
 $('#clear').addEventListener('click', () => {
   state.img = null; $('#file').value = ''; $('#note').value = ''; $('#qtext').value = '';
-  $('#dropInner').innerHTML = '<b>拍照或选择图片</b>支持拖入、粘贴截图<br>一次一道题效果最好'; setStatus('');
+  $('#dropInner').innerHTML = '<b>拍照或选择图片</b>支持拖入、粘贴截图<br>一次一道题效果最好'; setStatus(''); renderQPrev();
 });
 $('#egrade').innerHTML = $('#grade').innerHTML;
-const g0 = lsGet('cuoti-grade'); if (g0) { $('#grade').value = g0; }
-$('#egrade').value = $('#grade').value;
-$('#grade').addEventListener('change', e => { lsSet('cuoti-grade', e.target.value); $('#egrade').value = e.target.value; });
-$('#egrade').addEventListener('change', e => { lsSet('cuoti-grade', e.target.value); $('#grade').value = e.target.value; });
+function syncGrade(){ $('#grade').value = curProfile().grade; $('#egrade').value = curProfile().grade; }
+function setGrade(v){ curProfile().grade = v; saveProfiles(); syncGrade(); renderProfileBtn(); }
+$('#grade').addEventListener('change', e => setGrade(e.target.value));
+$('#egrade').addEventListener('change', e => setGrade(e.target.value));
 
 /* ---------- 豆包 API ---------- */
 async function callLLM(prompt, imageDataUrl, opt = {}){
@@ -246,7 +264,8 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
   const stream = opt.stream !== false;
   const body = { model: s.model, stream, temperature: 0.2,
     messages: [{ role:'system', content:'你是严谨、耐心的中国中小学数学老师。严格按用户要求的格式输出。' }, { role:'user', content }] };
-  if (s.think && s.think !== 'none' && !opt.noThink) body.thinking = { type: s.think };
+  const th = opt.think || s.think;
+  if (th && th !== 'none' && !opt.noThink) body.thinking = { type: th };
   let r;
   try {
     r = await fetch(s.url, { method:'POST', signal: opt.signal,
@@ -579,7 +598,7 @@ $('#doPrint').addEventListener('click', async () => {
 });
 
 /* ---------- 试卷改错 ---------- */
-const exam = { pages: [], found: [], detecting: false, running: false, ctrl: null };
+const exam = { pages: [], found: [], detecting: false, running: false, ctrl: null, mode: lsGet('cuoti-emode') || 'grade', rightOpen: false };
 const pageLabel = n => exam.pages.length > 1 ? `第${n+1}页 ` : '';
 function setEStatus(msg, err){ const s = $('#estatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); }
 async function addExamFiles(files){
@@ -620,24 +639,66 @@ const DETECT = `这是学生做过、已经批改或自己标记过的一页数�
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。
 - 如果这一页没有任何做错的标记，输出 {"wrong":[]}。`;
 
+const GRADE = `这是学生做完的一页数学试卷/作业，还没有批改。请你当老师逐题批改：
+1. 认出这一页的每一道题（有小问的按小问分开）和学生写的答案、过程；
+2. 自己把每道题认真完整地做一遍，得到正确答案；
+3. 对比后给出判定：right（对）、wrong（错）、unsure（拿不准：字迹看不清、题目不完整、过程题无法判断等）。
+只输出一个 JSON 对象，不要其他文字：
+{"items":[{"no":"题号，如 7 或 12(2)","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），没写就写“未作答”","correctAnswer":"正确答案","verdict":"right/wrong/unsure","reason":"一句话：错在哪里，或为什么拿不准；判对的写“正确”"}]}
+要求：
+- 选择题、填空题看最终结果；解答题还要看过程，结论对但关键步骤错误也判 wrong 并说明。
+- 没有作答的题判 wrong，reason 写“未作答”。
+- 不确定的宁可判 unsure，不要硬判。
+- 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 按题号从小到大排列。
+- JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
+
+function setEMode(m){
+  exam.mode = m; lsSet('cuoti-emode', m);
+  document.querySelectorAll('#emode [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  $('#edetect').textContent = m === 'grade' ? '开始批改' : '找出错题';
+  $('#edropTip').textContent = m === 'grade' ? '孩子做完直接拍，不用先批改' : '先把错题圈出来或打叉';
+  $('#emodeHint').textContent = m === 'grade'
+    ? '拍孩子做完、还没批改的试卷。模型逐题解一遍再判对错，一页约 1～3 分钟。判错和拿不准的题会自动勾上，请核对后再加入错题集。'
+    : '老师已批改，或你已经把错题圈出来、打了叉的试卷。模型只找带标记的题，又快又准。';
+  if (!exam.found.length) renderExam();
+}
+document.querySelectorAll('#emode [data-mode]').forEach(b => b.addEventListener('click', () => { if (!exam.detecting && !exam.running) setEMode(b.dataset.mode); }));
+
 async function detect(){
   if (!exam.pages.length) return;
   if (!getSettings().key) { setEStatus(errText({ code:'nokey' }), true); openSettings(); return; }
-  exam.detecting = true; exam.ctrl = new AbortController(); renderExamPages();
+  const grading = exam.mode === 'grade';
+  exam.detecting = true; exam.ctrl = new AbortController(); exam.found = []; renderExamPages();
   $('#estop').hidden = false; setEStatus('');
-  const found = [];
+  const found = [], verb = grading ? '批改' : '识别';
   try {
     for (let i = 0; i < exam.pages.length; i++) {
-      $('#eprog').textContent = `正在识别${exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷'}…`;
+      const pg = exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷';
+      $('#eprog').textContent = `正在${verb}${pg}…`;
       renderExam();
       const url = scale(exam.pages[i].img, 2000).toDataURL('image/jpeg', .85);
-      const raw = await callLLM(DETECT + `\n学生年级：${$('#grade').value}。`, url, { signal: exam.ctrl.signal,
-        onText: (t, th) => { $('#eprog').textContent = `正在识别${exam.pages.length > 1 ? `第 ${i+1}/${exam.pages.length} 页` : '试卷'}…（${t ? '已写出 ' + t.length + ' 字' : th ? '思考中' : '读图中'}）`; } });
+      const raw = await callLLM((grading ? GRADE : DETECT) + `\n学生年级：${$('#grade').value}。`, url, {
+        signal: exam.ctrl.signal, think: grading ? 'enabled' : undefined,
+        onText: (t, th) => { $('#eprog').textContent = `正在${verb}${pg}…（${t ? '已写出 ' + t.length + ' 字' : th ? '逐题演算中 ' + th + ' 字' : '读图中'}）`; } });
       const j = parseJSON(raw);
-      for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: null, status: '' });
+      if (grading) {
+        for (const w of (j.items || [])) {
+          const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
+          found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '',
+            correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: null, status: '' });
+        }
+      } else {
+        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? ''), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: null, status: '' });
+      }
     }
     exam.found = found;
-    setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
+    if (grading) {
+      const c = k => found.filter(f => f.verdict === k).length;
+      setEStatus(found.length ? `批改完成：共 ${found.length} 题，判对 ${c('right')}，判错 ${c('wrong')}，拿不准 ${c('unsure')}。请核对判错和拿不准的题。` : '没认出题目，换一张更清楚的照片试试。', !found.length);
+    } else {
+      setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
+    }
   } catch (err) {
     if (found.length) exam.found = found;
     setEStatus(errText(err), true);
@@ -650,13 +711,48 @@ $('#edetect').addEventListener('click', detect);
 $('#estop').addEventListener('click', () => exam.ctrl && exam.ctrl.abort());
 
 const STAT_TXT = { queue:'排队中', ana:'分析中…', prac:'出巩固题…', done:'已加入错题集', err:'失败' };
+const VERDICT = { right:['ok','✓ 判对'], wrong:['err','✗ 判错'], unsure:['todo','? 拿不准'] };
+function ecardHTML(f){
+  const lock = exam.running || f.status === 'done';
+  const v = f.verdict && VERDICT[f.verdict];
+  return `<div class="ecard ${f.status} ${f.verdict ? 'v-' + f.verdict : ''}" data-id="${f.id}">
+    <div class="ecard-h">
+      <label class="echk"><input type="checkbox" data-f="sel" ${f.sel ? 'checked' : ''} ${lock ? 'disabled' : ''}> <b>${pageLabel(f.page)}第 ${esc(f.no || '?')} 题</b></label>
+      ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : f.mark ? `<span class="chip err">${esc(f.mark)}</span>` : ''}
+      ${f.status ? `<span class="chip ${f.status === 'done' ? 'ok' : f.status === 'err' ? 'err' : 'todo'}">${STAT_TXT[f.status]}</span>` : ''}
+      <span style="flex:1"></span>
+      ${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
+    </div>
+    <div class="ecard-b">
+      <div class="eprev">${tx(f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
+      ${f.verdict ? `<div class="egrade"><span>作答：${tx(f.studentAnswer) || '—'}</span>${f.correctAnswer ? `<span>正确答案：${tx(f.correctAnswer)}</span>` : ''}${f.reason && f.verdict !== 'right' ? `<span class="why">${tx(f.reason)}</span>` : ''}</div>` : ''}
+      ${lock ? '' : `<details class="eedit"><summary>修改题目文字</summary>
+        <textarea data-f="question" rows="3">${esc(f.question)}</textarea>
+        <label class="lbl">学生作答（可选）</label><input type="text" data-f="studentAnswer" value="${esc(f.studentAnswer)}"></details>`}
+      <div class="row" style="margin-top:6px">
+        ${f.crop ? `<img class="ecrop" src="${f.crop}" alt="配图">` : ''}
+        ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '重新框选' : '框选这道题的图'}</button>`}
+        ${f.status === 'err' ? `<span class="status err" style="margin:0">${esc(f.err || '')}</span><button class="btn sm" data-act="retry">重试</button>` : ''}
+      </div>
+    </div></div>`;
+}
 function renderExam(){
   const el = $('#elist');
+  const grading = exam.mode === 'grade';
   if (exam.detecting && !exam.found.length) {
-    el.innerHTML = `<div class="sheet"><div class="loading"><div class="pen"></div><b>正在找错题…</b><div>一页大约需要 30 秒到 1 分钟</div></div></div>`; return;
+    el.innerHTML = `<div class="sheet"><div class="loading"><div class="pen"></div><b>${grading ? '正在逐题批改…' : '正在找错题…'}</b><div>${grading ? '模型要把每道题都做一遍，一页大约 1～3 分钟' : '一页大约需要 30 秒到 1 分钟'}</div></div></div>`; return;
   }
   if (!exam.found.length) {
-    el.innerHTML = `<div class="howto">
+    el.innerHTML = grading ? `<div class="howto">
+      <h3>拍照自动批改</h3>
+      <ol>
+        <li><b>拍整页</b>孩子做完的试卷或作业，不用先批改。一页拍一张，平铺、光线均匀。</li>
+        <li><b>自动批改</b>模型逐题演算，标出 ✓ 对、✗ 错和 ? 拿不准，并写明错在哪里。</li>
+        <li><b>核对</b>判错和拿不准的题默认勾上；判对的题收在下面，发现判错了也可以勾上。</li>
+        <li><b>加入错题集</b>勾选的题逐道分析错因、母题和解法，并各出 2 道巩固题。</li>
+      </ol>
+      <p class="hint">字迹潦草、解答题过程复杂、带图形的题，判错的可能大一些，请重点核对。</p></div>`
+    : `<div class="howto">
       <h3>整张试卷一次改完</h3>
       <ol>
         <li><b>先标记</b>用笔把做错的题圈出来或打叉。老师批改过的试卷可以直接拍。</li>
@@ -668,29 +764,13 @@ function renderExam(){
   }
   const sel = exam.found.filter(f => f.sel && f.status !== 'done');
   const done = exam.found.filter(f => f.status === 'done').length;
-  el.innerHTML = `<div class="ehead"><b>识别到 ${exam.found.length} 道错题</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
-    exam.found.map(f => {
-      const lock = exam.running || f.status === 'done';
-      return `<div class="ecard ${f.status}" data-id="${f.id}">
-        <div class="ecard-h">
-          <label class="echk"><input type="checkbox" data-f="sel" ${f.sel ? 'checked' : ''} ${lock ? 'disabled' : ''}> <b>${pageLabel(f.page)}第 ${esc(f.no || '?')} 题</b></label>
-          ${f.mark ? `<span class="chip err">${esc(f.mark)}</span>` : ''}
-          ${f.status ? `<span class="chip ${f.status === 'done' ? 'ok' : f.status === 'err' ? 'err' : 'todo'}">${STAT_TXT[f.status]}</span>` : ''}
-          <span style="flex:1"></span>
-          ${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
-        </div>
-        <div class="ecard-b">
-          <div class="eprev">${tx(f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
-          ${lock ? '' : `<details class="eedit"><summary>修改题目文字</summary>
-            <textarea data-f="question" rows="3">${esc(f.question)}</textarea>
-            <label class="lbl">原作答（可选）</label><input type="text" data-f="studentAnswer" value="${esc(f.studentAnswer)}"></details>`}
-          <div class="row" style="margin-top:6px">
-            ${f.crop ? `<img class="ecrop" src="${f.crop}" alt="配图">` : ''}
-            ${lock ? '' : `<button class="btn sm" data-act="crop">${f.crop ? '重新框选' : '框选这道题的图'}</button>`}
-            ${f.status === 'err' ? `<span class="status err" style="margin:0">${esc(f.err || '')}</span><button class="btn sm" data-act="retry">重试</button>` : ''}
-          </div>
-        </div></div>`;
-    }).join('') +
+  const hasV = exam.found.some(f => f.verdict);
+  const main = hasV ? exam.found.filter(f => f.verdict !== 'right' || f.sel || f.status) : exam.found;
+  const rights = hasV ? exam.found.filter(f => !main.includes(f)) : [];
+  const c = k => exam.found.filter(f => f.verdict === k).length;
+  el.innerHTML = `<div class="ehead"><b>${hasV ? `共 ${exam.found.length} 题：<span class="tok">对 ${c('right')}</span> · <span class="terr">错 ${c('wrong')}</span> · <span class="tun">拿不准 ${c('unsure')}</span>` : `识别到 ${exam.found.length} 道错题`}</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
+    main.map(ecardHTML).join('') +
+    (rights.length ? `<details class="eright" ${exam.rightOpen ? 'open' : ''}><summary>判对的 ${rights.length} 道（点开核对，判错了就勾上）</summary>${rights.map(ecardHTML).join('')}</details>` : '') +
     `<div class="eadd"><b>漏了题？手动添加</b>
       <div class="row">
         ${exam.pages.length > 1 ? `<select id="addPage">${exam.pages.map((_, i) => `<option value="${i}">第 ${i+1} 页</option>`).join('')}</select>` : ''}
@@ -704,6 +784,7 @@ function renderExam(){
       ${done ? `<button class="btn" data-act="gobook">去错题集</button><button class="btn" data-act="goweak">看薄弱点</button>` : ''}
       <p class="hint">每道题约需半分钟，同时分析 2 道。配了框选图的题分析更准；没配图的会把整页照片一起发给模型。</p>
     </div>`;
+  const det = el.querySelector('.eright'); if (det) det.addEventListener('toggle', () => { exam.rightOpen = det.open; });
   typeset(el);
 }
 const elist = $('#elist');
@@ -742,6 +823,7 @@ async function analyzeExamItem(f, signal){
   prompt += f.crop ? `附图是这道错题的局部截图。\n` : `附图是一整页试卷，只分析其中的第 ${f.no} 题，其他题不要管。\n`;
   if (f.question) prompt += `题目文字（已识别，若与图片不符以图片为准）：${f.question}\n`;
   if (f.studentAnswer) prompt += `学生原作答：${f.studentAnswer}\n`;
+  if (f.reason && f.verdict) prompt += `批改意见（仅供参考）：${f.reason}${f.correctAnswer ? `；参考正确答案：${f.correctAnswer}` : ''}\n`;
   prompt += `\n请：确认题目 → 诊断错因 → 归纳出这道题背后的母题与通法 → 给出规范完整的解题过程 → 一句话总结。\n\n` + FORMAT;
   const img = f.crop || scale(exam.pages[f.page].img, 2000).toDataURL('image/jpeg', .85);
   const a = parseJSON(await callLLM(prompt, img, { signal }));
@@ -758,6 +840,7 @@ async function runExam(){
   if (!queue.length) return;
   queue.forEach(f => { f.status = 'queue'; f.err = ''; });
   exam.running = true; exam.stop = false; exam.ctrl = new AbortController(); renderExam(); renderExamPages();
+  const pid = curPid;
   const worker = async () => {
     while (!exam.stop) {
       const f = queue.find(x => x.status === 'queue'); if (!f) return;
@@ -766,7 +849,7 @@ async function runExam(){
         const a = await analyzeExamItem(f, exam.ctrl.signal);
         f.status = 'prac'; renderExam();
         try { a.practice = await regenPractice(a); } catch { a.practice = []; }
-        await store.add({ ...a, image: f.crop || null, source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false });
+        await store.add({ ...a, image: f.crop || null, source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false, profileId: pid });
         f.status = 'done';
       } catch (err) {
         f.status = 'err'; f.err = errText(err);
@@ -827,8 +910,8 @@ $('#cropCancel').addEventListener('click', () => cropDlg.close());
 
 /* ---------- 薄弱点 ---------- */
 const weak = { busy: false, drillBusy: false };
-function getReport(){ try { return JSON.parse(lsGet('cuoti-report') || 'null'); } catch { return null; } }
-function getDrill(){ try { return JSON.parse(lsGet('cuoti-drill') || 'null'); } catch { return null; } }
+function getReport(){ try { return JSON.parse(lsGet('cuoti-report-' + curPid) || 'null'); } catch { return null; } }
+function getDrill(){ try { return JSON.parse(lsGet('cuoti-drill-' + curPid) || 'null'); } catch { return null; } }
 function kpStats(){
   const m = new Map();
   for (const it of state.items) for (const k of (it.knowledgePoints?.length ? it.knowledgePoints : [it.topic || '未分类'])) {
@@ -909,7 +992,7 @@ ${list}
     if (!r || !Array.isArray(r.weakPoints)) throw { code:'invalid_json' };
     r.order = items.map((_, i) => i + 1); r.ids = items.map(i => i.id);
     r.count = state.items.length; r.createdAt = Date.now();
-    lsSet('cuoti-report', JSON.stringify(r));
+    lsSet('cuoti-report-' + curPid, JSON.stringify(r));
   } catch (err) { weak.busy = false; renderWeak(); $('#wstatus').textContent = errText(err); $('#wstatus').classList.add('err'); return; }
   weak.busy = false; renderWeak();
 }
@@ -934,7 +1017,7 @@ ${ctx}
     const d = parseJSON(await callLLM(prompt, null));
     if (!d || !Array.isArray(d.questions) || !d.questions.length) throw { code:'invalid_json' };
     d.createdAt = Date.now(); d.kps = pts;
-    lsSet('cuoti-drill', JSON.stringify(d));
+    lsSet('cuoti-drill-' + curPid, JSON.stringify(d));
     weak.drillBusy = false; renderWeak();
     $('#dstatus').textContent = `已生成 ${d.questions.length} 道题，可以点“去打印”。`;
   } catch (err) { weak.drillBusy = false; renderWeak(); $('#dstatus').textContent = errText(err); $('#dstatus').classList.add('err'); }
@@ -945,8 +1028,92 @@ $('#weakBody').addEventListener('click', e => {
   if (e.target.closest('#goDrillPrint')) { printSrc = 'drill'; setView('print'); }
 });
 
+/* ---------- 孩子（多账号） ---------- */
+function renderProfileBtn(){ const p = curProfile(); $('#profBtn').innerHTML = `<span class="pdot">${esc(p.name.slice(0,1))}</span>${esc(p.name)}<small>${esc(p.grade)}</small>`; }
+const profDlg = $('#profDlg'); let profDel = null;
+function renderProfDlg(){
+  const gradeOpts = $('#grade').innerHTML;
+  $('#profList').innerHTML = profiles.map(p => {
+    const n = state.all.filter(i => i.profileId === p.id).length, cur = p.id === curPid;
+    return `<div class="prow ${cur ? 'cur' : ''}" data-id="${p.id}">
+      <input type="text" data-k="name" value="${esc(p.name)}" aria-label="名字" maxlength="12">
+      <select data-k="grade" aria-label="年级">${gradeOpts}</select>
+      <span class="hint" style="margin:0;white-space:nowrap">${n} 道</span>
+      ${cur ? '<span class="chip ok">当前</span>' : `<button class="btn sm blue" data-act="use">切换</button>`}
+      ${profiles.length > 1 ? (profDel === p.id
+        ? `<span class="confirm">删除 ${esc(p.name)} 和 ${n} 道错题？<button class="btn sm primary" data-act="del">删除</button><button class="btn sm" data-act="nodel">保留</button></span>`
+        : `<button class="btn sm ghost" data-act="askdel">删除</button>`) : ''}
+    </div>`;
+  }).join('');
+  profiles.forEach(p => { const sel = $('#profList').querySelector(`[data-id="${p.id}"] select`); if (sel) sel.value = p.grade; });
+}
+function switchProfile(id){
+  if (exam.running || exam.detecting) { alertProf('正在分析试卷，等完成后再切换。'); return false; }
+  curPid = id; saveProfiles(); sortItems();
+  state.printSel = null; state.open.clear(); state.filter = { topic:'全部', type:'全部', status:'全部' };
+  state.current = null; state.saved = false; exam.found = []; exam.pages = [];
+  syncGrade(); renderProfileBtn(); renderResult(); renderExamPages(); renderBook(); setView(state.view);
+  return true;
+}
+function alertProf(m){ $('#profStatus').textContent = m; }
+$('#profBtn').addEventListener('click', () => { profDel = null; $('#profStatus').textContent = ''; renderProfDlg(); profDlg.showModal ? profDlg.showModal() : profDlg.setAttribute('open',''); });
+$('#profClose').addEventListener('click', () => profDlg.close());
+$('#profAdd').addEventListener('click', () => {
+  profiles.push({ id: 'p' + uid(), name: `孩子 ${profiles.length + 1}`, grade: curProfile().grade });
+  saveProfiles(); renderProfDlg();
+  const last = $('#profList').lastElementChild?.querySelector('input'); if (last) { last.focus(); last.select(); }
+});
+$('#profList').addEventListener('change', e => {
+  const row = e.target.closest('.prow'), p = profiles.find(x => x.id === row?.dataset.id); if (!p) return;
+  if (e.target.dataset.k === 'name') p.name = e.target.value.trim() || p.name;
+  if (e.target.dataset.k === 'grade') p.grade = e.target.value;
+  saveProfiles(); renderProfileBtn(); if (p.id === curPid) syncGrade();
+});
+$('#profList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('.prow').dataset.id, act = b.dataset.act;
+  if (act === 'use') { if (switchProfile(id)) profDlg.close(); }
+  if (act === 'askdel') { profDel = id; renderProfDlg(); }
+  if (act === 'nodel') { profDel = null; renderProfDlg(); }
+  if (act === 'del') {
+    for (const it of state.all.filter(i => i.profileId === id)) { if (idbOK) await idb.del(it.id).catch(() => {}); }
+    state.all = state.all.filter(i => i.profileId !== id);
+    profiles = profiles.filter(p => p.id !== id);
+    try { localStorage.removeItem('cuoti-report-' + id); localStorage.removeItem('cuoti-drill-' + id); } catch {}
+    profDel = null;
+    if (curPid === id) switchProfile(profiles[0].id); else saveProfiles();
+    renderProfDlg(); afterChange();
+  }
+});
+
+/* ---------- 手写题目转文字 ---------- */
+const OCR = `把图片里的数学题目准确转写成文字。题目可能是手写的，也可能是印刷的。
+要求：
+- 只转写题目本身（含题号、小问、选项），不要转写学生的作答和批改痕迹。
+- 数学式用 $...$ 包裹的 LaTeX，例如 $\\frac{1}{2}$、$x^2$、$\\sqrt{3}$。
+- 保留原来的换行：每个小问、每个选项各占一行。
+- 有图形的，用“【图：一句话描述图形的关键信息】”代替。
+- 字迹看不清的地方写“[?]”，不要猜。
+- 不要解题，不要任何解释，直接输出转写结果。`;
+let prevTimer = null;
+function renderQPrev(){ const v = $('#qtext').value.trim(); const el = $('#qprev'); el.hidden = !v; el.innerHTML = tx(v); typeset(el); }
+$('#qtext').addEventListener('input', () => { clearTimeout(prevTimer); prevTimer = setTimeout(renderQPrev, 500); });
+$('#ocr').addEventListener('click', async () => {
+  if (!state.img) { setStatus('先在上面上传题目照片（手写的也可以），再点识别。', true); return; }
+  if (!getSettings().key) { setStatus(errText({ code:'nokey' }), true); openSettings(); return; }
+  const b = $('#ocr'); b.disabled = true; b.textContent = '识别中…'; setStatus('');
+  try {
+    let t = await callLLM(OCR, scale(state.img, 1600).toDataURL('image/jpeg', .85), { think: 'disabled' });
+    t = t.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim();
+    $('#qtext').value = t; renderQPrev();
+    setStatus('已转成文字，请对照照片核对，有错直接在框里改。' + (t.includes('[?]') ? '标了 [?] 的地方没看清。' : ''));
+  } catch (err) { setStatus(errText(err), true); }
+  finally { b.disabled = false; b.textContent = '把照片转成文字'; }
+});
+
 /* ---------- boot ---------- */
 (async () => {
+  syncGrade(); renderProfileBtn(); setEMode(exam.mode);
   refreshKeyBar();
   renderResult();
   await store.load();
