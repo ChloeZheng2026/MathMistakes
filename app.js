@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229f';
+const APP_VER = '20261229g';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
