@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229e';
+const APP_VER = '20261229f';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -1585,7 +1585,7 @@ function switchProfile(id){
 function renderSubj(){
   $('#subjs').innerHTML = SUBJECTS.map(sj => { const n = state.all.filter(i => i.profileId === curPid && subjOf(i) === sj).length;
     return `<button class="subj" data-subj="${sj}" aria-pressed="${sj === curSubj}">${sj}${n ? `<small>${n}</small>` : ''}</button>`; }).join('');
-  $('#subjName').textContent = curSubj === '其他' ? '' : curSubj; document.title = (curSubj === '其他' ? '' : curSubj) + '错题本';
+  document.title = '错题本' + (curSubj === '其他' ? '' : ' · ' + curSubj);
 }
 function switchSubject(sj){
   if (sj === curSubj) return;
