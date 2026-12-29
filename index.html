@@ -80,6 +80,7 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.err{background:var(--red-soft);color:var(--red)}
 .chip.ok{background:var(--green-soft);color:var(--green)}
 .chip.todo{background:var(--amber-soft);color:var(--amber)}
+.chip.due{background:#e8f0fe;color:#1a56db}
 .sec{padding:16px 20px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 16px}
 .sec:last-child{border-bottom:0}
 @media (max-width:560px){.sec{grid-template-columns:minmax(0,1fr)}}
@@ -201,6 +202,11 @@ details.pic summary{cursor:pointer;color:var(--blue);font-size:13px;margin-top:4
 .pdoc .mk button.x.on{background:#c62828;border-color:#c62828}
 .pdoc .mkbar{font-family:system-ui,sans-serif;font-size:12.5px;background:#f3f6fb;border:1px solid #d6deea;border-radius:8px;padding:8px 10px;margin:0 0 14px;line-height:1.9}
 .pdoc .mkbar .mkmsg{color:#2e7d32;font-weight:600}
+.pdoc details.ansdet{margin:2px 0 4px}
+.pdoc details.ansdet>summary{cursor:pointer;color:#1a56db;font-size:12.5px;font-family:system-ui,sans-serif;list-style:none;display:inline-block;padding:2px 0}
+.pdoc details.ansdet>summary::before{content:"▸ "}
+.pdoc details.ansdet[open]>summary::before{content:"▾ "}
+@media print{.pdoc details.ansdet>summary{display:none}}
 @media print{.mk,.mkbar{display:none!important}}
 .pdoc .pi.a .sol{color:#333}
 
@@ -460,6 +466,7 @@ dialog{overflow:auto}
         <span class="lbl">选择要打印的错题</span>
         <div class="row">
           <button class="btn sm" id="selTodo">只选未掌握</button>
+          <button class="btn sm" id="selDue" hidden>该复习</button>
           <button class="btn sm" id="selAll">全选</button>
           <button class="btn sm" id="selNone">清空</button>
         </div>
@@ -575,6 +582,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261228m"></script>
+<script src="app.js?v=20261229b"></script>
 </body>
 </html>

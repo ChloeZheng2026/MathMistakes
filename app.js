@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261228m';
+const APP_VER = '20261229b';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -187,7 +187,7 @@ function sheetHTML(a, o = {}){
     <div class="pq"><div class="t">巩固 ${i+1}${i ? ' · 提高' : ' · 同难度'}</div><div>${tx(p.question)}</div>${figSVG(p.figure)}
       <details><summary>看答案与解析</summary><div class="sol"><p>答案：<span class="ans">${tx(p.answer)}</span></p><p>${tx(p.solution)}</p></div></details></div>`).join('')}</div>`;
   const m = a.motherProblem || {};
-  const status = o.item ? (o.item.mastered ? '<span class="chip ok">已掌握</span>' : '<span class="chip todo">未掌握</span>') : '';
+  const status = o.item ? statusChip(o.item) : '';
   const panels = {
     diag: `<span class="stamp">${esc(a.errorType || '待定')}</span>
       ${a.studentAnswer ? `<p>原作答：<span class="wrong">${tx(a.studentAnswer)}</span></p>` : ''}
@@ -613,6 +613,16 @@ ${FIG_SPEC}`;
   return arr.slice(0,2);
 }
 
+/* ---------- 复习提醒：掌握后 1 周、1 个月各复习一次 ---------- */
+const REVIEW_DAYS = [7, 30];
+const masteredPatch = () => ({ mastered: true, masteredAt: Date.now(), reviewStage: 0 });
+const reviewDue = it => { if (!it.mastered) return 0; const st = it.reviewStage || 0; if (st >= REVIEW_DAYS.length) return 0; const base = it.masteredAt || it.updatedAt || it.createdAt || 0; return base + REVIEW_DAYS[st] * 864e5; };
+const isDue = it => { const d = reviewDue(it); return !!d && Date.now() >= d; };
+const statusChip = it => !it.mastered ? '<span class="chip todo">未掌握</span>' : isDue(it) ? '<span class="chip due">该复习</span>'
+  : (it.reviewStage || 0) >= REVIEW_DAYS.length ? '<span class="chip ok">已掌握 · 复习完</span>' : '<span class="chip ok">已掌握</span>';
+const reviewNote = it => { if (!it.mastered) return ''; const st = it.reviewStage || 0; if (st >= REVIEW_DAYS.length) return '两次复习都做对了，不再提醒'; const d = reviewDue(it);
+  return isDue(it) ? `该做第 ${st + 1} 次复习了（${st ? '1 个月' : '1 周'}）` : `${fmtDate(d)} 提醒第 ${st + 1} 次复习`; };
+
 /* ---------- book ---------- */
 function renderBook(){
   $('#count').textContent = state.items.length;
@@ -629,10 +639,10 @@ function renderBook(){
   const f = state.filter;
   const chips = (key, vals) => ['全部', ...vals].map(v => `<button class="fchip" data-f="${key}" data-v="${esc(v)}" aria-pressed="${f[key] === v}">${esc(v)}</button>`).join('');
   $('#filters').innerHTML = items.length ? `
-    <div class="filters"><span class="k">状态</span>${chips('status', ['未掌握','已掌握'])}</div>
+    <div class="filters"><span class="k">状态</span>${chips('status', ['未掌握','该复习','已掌握'])}</div>
     <div class="filters"><span class="k">错因</span>${chips('type', ERR_TYPES.filter(t => typeCount[t]))}</div>
     ${topics.length > 1 ? `<div class="filters"><span class="k">章节</span>${chips('topic', topics)}</div>` : ''}` : '';
-  const shown = items.filter(i => (f.status === '全部' || (f.status === '已掌握') === !!i.mastered)
+  const shown = items.filter(i => (f.status === '全部' || (f.status === '该复习' ? isDue(i) : (f.status === '已掌握') === !!i.mastered))
     && (f.type === '全部' || i.errorType === f.type) && (f.topic === '全部' || i.topic === f.topic));
   const list = $('#list');
   if (!items.length) {
@@ -643,6 +653,7 @@ function renderBook(){
   list.innerHTML = shown.map(i => {
     const open = state.open.has(i.id);
     const foot = `
+      ${i.mastered ? `<span class="hint" style="margin-right:6px">${reviewNote(i)}</span>` : ''}
       ${(i.checks || []).length ? `<span class="hint" style="margin-right:6px">最近练习 ${fmtDate(i.checks.at(-1).at)}：对 ${i.checks.at(-1).right}/${i.checks.at(-1).total}</span>` : ''}
       <button class="btn sm ${i.mastered ? '' : 'blue'}" data-act="toggle" data-id="${i.id}">${i.mastered ? '改回未掌握' : '标记已掌握'}</button>
       <button class="btn sm" data-act="regen" data-id="${i.id}" ${state.busy.has(i.id) ? 'disabled' : ''}>${state.busy.has(i.id) ? '出题中…' : '换 2 道巩固题'}</button>
@@ -654,7 +665,7 @@ function renderBook(){
         ${i.image ? `<img src="${i.image}" alt="">` : `<span class="ph">题</span>`}
         <span style="min-width:0"><span class="tt" style="display:block">${esc(i.title)}</span>
           <span class="meta"><span class="date">${fmtDate(i.createdAt)}</span><span>${esc(i.topic || '')}</span><span class="chip err">${esc(i.errorType || '')}</span></span></span>
-        <span class="chip ${i.mastered ? 'ok' : 'todo'}">${i.mastered ? '已掌握' : '未掌握'}</span>
+        ${statusChip(i)}
       </button>
       ${open ? sheetHTML(i, { key: i.id, image: i.image, item: i, foot }) : ''}
     </div>`;
@@ -671,7 +682,7 @@ $('#list').addEventListener('click', async e => {
   if (act === 'nodel') { state.confirmDel = null; return renderBook(); }
   try {
     if (act === 'del') { state.confirmDel = null; state.open.delete(id); await store.remove(id); }
-    if (act === 'toggle') await store.update(id, { mastered: !it.mastered });
+    if (act === 'toggle') await store.update(id, it.mastered ? { mastered: false, reviewStage: 0 } : masteredPatch());
     if (act === 'regen') {
       state.busy.add(id); renderBook();
       try { const p = await regenPractice(it); state.busy.delete(id); await store.update(id, { practice: p }); }
@@ -702,7 +713,7 @@ function drillA(d, o){
   let n = 0;
   drillGroups(d).forEach((g, gi) => {
     h += `<h3 class="part">${CN[gi] || gi+1}、${esc(g.kp)}</h3>`;
-    g.qs.forEach(q => { n++; h += `<div class="pi a"><div class="qn">${n}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(q.answer)}</strong></p>${o.detail ? `<p class="sol">${tx(q.solution)}</p>` : ''}</div></div>`; });
+    g.qs.forEach(q => { n++; h += `<div class="pi a"><div class="qn">${n}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(q.answer)}</strong></p>${o.detail && q.solution ? `<details class="ansdet"><summary>看解析</summary><p class="sol">${tx(q.solution)}</p></details>` : ''}</div></div>`; });
   });
   return h;
 }
@@ -732,7 +743,7 @@ function buildQuestions(items, o){
 function buildAnswers(items, o){
   if (!items.length) return `<h1>参考答案</h1><div class="pinfo">还没有选中错题。</div>`;
   let h = headHTML('参考答案', items, true);
-  h += `<div class="mkbar">孩子做完后，照着答案在每题后面点「对」或「错」，再点
+  h += `<div class="mkbar">${o.detail ? '<button type="button" class="btn sm" data-detall style="float:right;margin-left:8px">全部展开解析</button>' : ''}孩子做完后，照着答案在每题后面点「对」或「错」，再点
     <button type="button" class="btn sm blue" data-mksave>保存批改</button>。错题本身和它的巩固题全做对，就会自动标为「已掌握」。<span class="mkmsg"></span></div>`;
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
@@ -740,10 +751,10 @@ function buildAnswers(items, o){
     h += `<div class="pi a"><div class="qn">${n+1}.</div><div class="qb">
       <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}${a.errorType ? `<span class="tag e">${esc(a.errorType)}</span>` : ''}${mkHTML(a.id + ':r')}</p>`;
     if (o.detail) {
-      h += `<div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
+      h += `<details class="ansdet"><summary>看解析</summary><div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
       <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
       <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}${figSVG(s.figure)}</li>`).join('')}</ol></div></div>
-      <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div>`;
+      <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div></details>`;
     }
     h += `</div></div>`;
   });
@@ -751,7 +762,7 @@ function buildAnswers(items, o){
   if (prac.length) {
     h += `<h3 class="part">二、巩固练习</h3>`;
     prac.forEach((p, k) => {
-      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong>${mkHTML(p._mk)}</p>${o.detail ? `<p class="sol">${tx(p.solution)}</p>` : ''}</div></div>`;
+      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong>${mkHTML(p._mk)}</p>${o.detail && p.solution ? `<details class="ansdet"><summary>看解析</summary><p class="sol">${tx(p.solution)}</p></details>` : ''}</div></div>`;
     });
   }
   return h;
@@ -850,6 +861,8 @@ $('#preview').addEventListener('click', async e => {
     document.querySelectorAll(`#preview .mk[data-mk="${key}"] button`).forEach(x => x.classList.toggle('on', marks.has(key) && (x.dataset.v === '1') === marks.get(key)));
     return;
   }
+  const ta = e.target.closest('[data-detall]');
+  if (ta) { const ds = [...document.querySelectorAll('#preview details.ansdet')], open = !ds.every(d => d.open); ds.forEach(d => d.open = open); ta.textContent = open ? '全部收起解析' : '全部展开解析'; return; }
   if (!e.target.closest('[data-mksave]')) return;
   const items = printItems(); let ok = 0, bad = 0, part = 0;
   for (const it of items) {
@@ -857,7 +870,8 @@ $('#preview').addEventListener('click', async e => {
     const got = keys.filter(k => marks.has(k)); if (!got.length) continue;
     const right = got.filter(k => marks.get(k)).length, all = got.length === keys.length && right === keys.length;
     const patch = { checks: [...(it.checks || []), { at: Date.now(), right, total: got.length }].slice(-20) };
-    if (all) { patch.mastered = true; ok++; } else if (right < got.length) { patch.mastered = false; bad++; } else part++;
+    if (all) { if (!it.mastered) Object.assign(patch, masteredPatch()); else if (isDue(it)) Object.assign(patch, { masteredAt: Date.now(), reviewStage: (it.reviewStage || 0) + 1 }); ok++; }
+    else if (right < got.length) { Object.assign(patch, { mastered: false, reviewStage: 0 }); bad++; } else part++;
     await store.update(it.id, patch);
   }
   marks.clear(); await renderPrint();
@@ -879,9 +893,10 @@ function renderPrint(){
     const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? drillQ(drill, popts()) : drillA(drill, popts());
     return typeset(pv);
   }
-  if (!state.printSel) state.printSel = new Set(state.items.filter(i => !i.mastered).map(i => i.id));
+  if (!state.printSel) state.printSel = new Set(state.items.filter(i => !i.mastered || isDue(i)).map(i => i.id));
+  { const nd = state.items.filter(isDue).length, b = $('#selDue'); b.hidden = !nd; b.textContent = `该复习的 ${nd} 道`; }
   for (const id of [...state.printSel]) if (!state.items.some(i => i.id === id)) state.printSel.delete(id);
-  $('#plist').innerHTML = state.items.length ? state.items.map(i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} <span class="chip ${i.mastered ? 'ok' : 'todo'}">${i.mastered ? '已掌握' : '未掌握'}</span></span></label>`).join('')
+  $('#plist').innerHTML = state.items.length ? state.items.map(i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`).join('')
     : '<p class="hint">错题集里还没有题目。</p>';
   $('#doPrint').disabled = !state.printSel.size;
   $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
@@ -900,11 +915,13 @@ $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.c
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
 $('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.map(i => i.id)); renderPrint(); });
 $('#selNone').addEventListener('click', () => { state.printSel = new Set(); renderPrint(); });
-$('#selTodo').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !i.mastered).map(i => i.id)); renderPrint(); });
+$('#selTodo').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !i.mastered || isDue(i)).map(i => i.id)); renderPrint(); });
+$('#selDue').addEventListener('click', () => { state.printSel = new Set(state.items.filter(isDue).map(i => i.id)); renderPrint(); });
 $('#doPrint').addEventListener('click', async () => {
   await renderPrint();
   $('#printRoot').innerHTML = $('#preview').innerHTML;
   $('#printRoot').querySelectorAll('.mk, .mkbar').forEach(e => e.remove());
+  $('#printRoot').querySelectorAll('details').forEach(d => d.open = true);
   window.print();
 });
 
@@ -923,6 +940,7 @@ async function exportPDF(){
     await new Promise(r => setTimeout(r, 50));
     // MathJax 给读屏软件准备的隐藏文字，截图时会叠在公式上变成重影，去掉
     host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML, .mk, .mkbar').forEach(e => e.remove());
+    host.querySelectorAll('details').forEach(d => d.open = true); host.querySelectorAll('details.ansdet>summary').forEach(e => e.remove());
     // 图形的样式写进 SVG 本身，否则截图时线条会丢
     host.querySelectorAll('svg.fig, svg.fig *').forEach(e => {
       const cs = getComputedStyle(e);
@@ -1733,6 +1751,8 @@ $('#upReset').addEventListener('click', () => { const b = $('#upReset'); if (!b.
   renderResult();
   await store.load();
   renderBook();
+  { const nd = state.items.filter(isDue).length, k = 'cuoti-duetip-' + curPid;
+    if (nd && lsGet(k) !== new Date().toDateString()) { lsSet(k, new Date().toDateString()); setTimeout(() => alertBar(`${curProfile().name} 有 ${nd} 道已掌握的错题该复习了。去「打印」页点「该复习的 ${nd} 道」打出来做一遍。`), 900); } }
   { const g = ghCfg(); if (g.auto && g.repo && g.token && Date.now() - (g.last || 0) > 864e5) setTimeout(() => ghBackup(false), 5000); }
   const h = (location.hash || '').slice(1); setView(VIEWS.includes(h) ? h : 'exam');
 })();
