@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229c';
+const APP_VER = '20261229d';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -106,6 +106,23 @@ function loadProfiles(){
 }
 let profiles = loadProfiles();
 let curPid = profiles.some(p => p.id === lsGet('cuoti-active')) ? lsGet('cuoti-active') : profiles[0].id;
+/* 科目：每道错题属于一个科目，界面只显示当前科目的 */
+const SUBJECTS = ['数学','语文','英语','科学','其他'];
+let curSubj = SUBJECTS.includes(lsGet('cuoti-subject')) ? lsGet('cuoti-subject') : '数学';
+const subjOf = it => it.subject || '数学';
+const rk = (pid = curPid, sj = curSubj) => pid + (sj === '数学' ? '' : '@' + sj);
+const SUBJ_NOTE = {
+  语文: `【语文题特别要求】题目、拼音、古诗文、生字词照原文誊写，不要改写；阅读题的材料很长时，question 里只保留和这道题有关的段落；不要用 LaTeX，不要用 $ 符号；figure 写 null，题目带插图时写 {"photo":true}；errorType 改为从 字词/拼音/古诗文/阅读理解/句子运用/写作/审题偏差/粗心 中选一个；motherProblem 表示这类题的考点、通用答题方法或答题模板；巩固题出同一考点的语文题。`,
+  英语: `【英语题特别要求】题目、选项、学生作答和答案都保持英文原文，不要翻译；错因、讲解、解析用中文，需要时附上英文例句；不要用 LaTeX，不要用 $ 符号；figure 写 null，题目带图片时写 {"photo":true}；errorType 改为从 词汇/语法/拼写/句型/阅读理解/听力/审题偏差/粗心 中选一个；motherProblem 表示这类题的考点和通用做法（如“一般现在时第三人称单数”）；巩固题出同一考点的英文题。`,
+  科学: `【科学题特别要求】公式、单位、化学式可以用 $ 包裹的 LaTeX；坐标图、统计图、简单的线条示意图可以按【图形格式】画；实验装置、动植物、天体、实物等插图写 {"photo":true}；errorType 改为从 概念不清/审题偏差/计算失误/实验理解/知识遗漏/粗心 中选一个；motherProblem 表示这类题的核心原理和通用分析方法；巩固题出同一知识点的科学题。`,
+  其他: `【学科说明】这道题不是数学题，请按它所属学科的特点来分析（先判断是哪门课）；题目照原文誊写；不需要公式时不要用 LaTeX；figure 写 null，题目带插图时写 {"photo":true}；errorType 可从 概念不清/审题偏差/记忆错误/方法不当/知识遗漏/粗心 中选；motherProblem 表示这类题的考点和通用方法。`
+};
+function subjPrompt(p){
+  if (curSubj === '数学' || typeof p !== 'string' || p.includes('】这道题不是数学题') || Object.values(SUBJ_NOTE).some(n => p.endsWith(n))) return p;
+  const w = curSubj === '其他' ? '' : curSubj;
+  p = p.replace(/数学式/g, '\u0001').replace(/数学坐标/g, '\u0002').replace(/数学/g, w).replace(/\u0001/g, '公式').replace(/\u0002/g, '数学坐标');
+  return p + '\n\n' + SUBJ_NOTE[curSubj];
+}
 const saveProfiles = () => { lsSet('cuoti-profiles', JSON.stringify(profiles)); lsSet('cuoti-active', curPid); if (typeof scheduleGhBackup === 'function') try { scheduleGhBackup(); } catch {} };
 /* 年级每年 9 月 1 日自动升一级：记下设置年级时所在的学年，之后按学年差往上加 */
 const GRADES = ['小学一年级','小学二年级','小学三年级','小学四年级','小学五年级','小学六年级','初一','初二','初三','高一','高二','高三'];
@@ -120,7 +137,7 @@ for (const p of profiles) {
 saveProfiles();
 const curProfile = () => profiles.find(p => p.id === curPid) || profiles[0];
 state.all = [];
-const sortItems = () => { state.items = state.all.filter(i => i.profileId === curPid).sort((a,b) => b.createdAt - a.createdAt); };
+const sortItems = () => { state.items = state.all.filter(i => i.profileId === curPid && subjOf(i) === curSubj).sort((a,b) => b.createdAt - a.createdAt); };
 const store = {
   async load(){
     try { state.all = await idb.all() || []; } catch { idbOK = false; state.all = []; }
@@ -240,7 +257,7 @@ $('#result').addEventListener('click', async e => {
   if (b.dataset.act === 'save') {
     b.disabled = true; b.textContent = '保存中…';
     try {
-      const obj = { ...state.current, image: state.currentImg || null, createdAt: Date.now(), mastered: false };
+      const obj = { ...state.current, image: state.currentImg || null, createdAt: Date.now(), mastered: false, subject: curSubj };
       delete obj.practiceErr; if (!obj.practice) obj.practice = [];
       await store.add(obj); state.savedId = obj.id;
       state.saved = true; renderResult();
@@ -285,12 +302,13 @@ $('#egrade').addEventListener('change', e => setGrade(e.target.value));
 async function callLLM(prompt, imageDataUrl, opt = {}){
   const s = opt.settings || getSettings();
   if (!s.key) throw { code:'nokey' };
+  prompt = subjPrompt(prompt);
   const content = imageDataUrl
     ? [{ type:'image_url', image_url:{ url: imageDataUrl } }, { type:'text', text: prompt }]
     : prompt;
   const stream = opt.stream !== false;
   const body = { model: s.model, stream, temperature: 0.2,
-    messages: [{ role:'system', content:'你是严谨、耐心的中国中小学数学老师。严格按用户要求的格式输出。' }, { role:'user', content }] };
+    messages: [{ role:'system', content:`你是严谨、耐心的中国中小学${curSubj === '其他' ? '' : curSubj}老师。严格按用户要求的格式输出。` }, { role:'user', content }] };
   const th = opt.think || s.think;
   if (th && th !== 'none' && !opt.noThink) body.thinking = { type: th };
   if (stream && !opt.noUsageOpt) body.stream_options = { include_usage: true };
@@ -513,6 +531,7 @@ const GRADE_SCOPE = {
 };
 function gradeRule(g){
   g = g || $('#grade').value;
+  if (curSubj !== '数学') return `难度要求：题目、讲解和巩固题都要符合${g}学生的${curSubj === '其他' ? '' : curSubj}学习水平和课本进度，不要超纲，用词要让${g}学生看得懂。`;
   const sc = GRADE_SCOPE[g];
   return `难度要求：题目、解法和讲解都必须符合${g}学生的知识范围和课本进度，只能用${g}已经学过的知识和方法，数字大小、题目长度和用词都要适合${g}学生理解。${sc ? `${g}的主要内容：${sc}。` : '不要用高于这个年级的知识（例如初中不用高中的导数、向量）。'}`;
 }
@@ -625,6 +644,7 @@ const reviewNote = it => { if (!it.mastered) return ''; const st = it.reviewStag
 
 /* ---------- book ---------- */
 function renderBook(){
+  renderSubj();
   $('#count').textContent = state.items.length;
   const items = state.items;
   const todo = items.filter(i => !i.mastered).length;
@@ -640,7 +660,7 @@ function renderBook(){
   const chips = (key, vals) => ['全部', ...vals].map(v => `<button class="fchip" data-f="${key}" data-v="${esc(v)}" aria-pressed="${f[key] === v}">${esc(v)}</button>`).join('');
   $('#filters').innerHTML = items.length ? `
     <div class="filters"><span class="k">状态</span>${chips('status', ['未掌握','该复习','已掌握'])}</div>
-    <div class="filters"><span class="k">错因</span>${chips('type', ERR_TYPES.filter(t => typeCount[t]))}</div>
+    <div class="filters"><span class="k">错因</span>${chips('type', [...ERR_TYPES.filter(t => typeCount[t]), ...Object.keys(typeCount).filter(t => t && t !== 'undefined' && !ERR_TYPES.includes(t))])}</div>
     ${topics.length > 1 ? `<div class="filters"><span class="k">章节</span>${chips('topic', topics)}</div>` : ''}` : '';
   const shown = items.filter(i => (f.status === '全部' || (f.status === '该复习' ? isDue(i) : (f.status === '已掌握') === !!i.mastered))
     && (f.type === '全部' || i.errorType === f.type) && (f.topic === '全部' || i.topic === f.topic));
@@ -723,8 +743,8 @@ function headHTML(title, items, isAns){
 function tagsHTML(a){ return a.topic ? `<span class="tag">${esc(a.topic)}</span>` : ''; }
 /* 练习卷：只有题目，原题与巩固题分开，不含任何答案 */
 function buildQuestions(items, o){
-  if (!items.length) return `<h1>数学错题练习</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
-  let h = headHTML('数学错题练习', items, false);
+  if (!items.length) return `<h1>${curSubj}错题练习</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
+  let h = headHTML(curSubj + '错题练习', items, false);
   h += `<h3 class="part">一、错题重做</h3>`;
   items.forEach((a, n) => {
     h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${usePhoto(a) ? '' : figSVG(a.figure)}
@@ -965,7 +985,7 @@ async function exportPDF(){
       y += h + mb;
     }
     const isQ = printSrc === 'drill' ? paperTab === 'q' : paperTab === 'q';
-    doc.save(`${isQ ? '数学练习卷' : '参考答案'}_${fmtDate(Date.now())}.pdf`);
+    doc.save(`${curSubj}${isQ ? '练习卷' : '参考答案'}_${fmtDate(Date.now())}.pdf`);
   } catch (e) { alert('导出失败：' + (e.message || e)); }
   finally { host && host.remove(); btn.disabled = false; btn.textContent = old; }
 }
@@ -1334,7 +1354,7 @@ async function runExam(){
         f.status = 'prac'; renderExam();
         try { a.practice = await regenPractice(a); } catch { a.practice = []; }
         const pg = exam.pages[f.page], solo = pg && exam.found.filter(x => x.page === f.page).length === 1;
-        const obj = { ...a, image: f.crop || (solo ? scale(pg.img, 1100).toDataURL('image/jpeg', .75) : null), source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false, profileId: pid };
+        const obj = { ...a, image: f.crop || (solo ? scale(pg.img, 1100).toDataURL('image/jpeg', .75) : null), source: 'exam', examNo: f.no, createdAt: Date.now(), mastered: false, profileId: pid, subject: curSubj };
         if (obj.image) obj.imageClean = await cleanScan(obj.image) || undefined;
         await store.add(obj); f.savedId = obj.id;
         f.status = 'done';
@@ -1399,8 +1419,8 @@ $('#cropOk').addEventListener('click', () => {
 
 /* ---------- 薄弱点 ---------- */
 const weak = { busy: false, drillBusy: false };
-function getReport(){ try { return JSON.parse(lsGet('cuoti-report-' + curPid) || 'null'); } catch { return null; } }
-function getDrill(){ try { return JSON.parse(lsGet('cuoti-drill-' + curPid) || 'null'); } catch { return null; } }
+function getReport(){ try { return JSON.parse(lsGet('cuoti-report-' + rk()) || 'null'); } catch { return null; } }
+function getDrill(){ try { return JSON.parse(lsGet('cuoti-drill-' + rk()) || 'null'); } catch { return null; } }
 function kpStats(){
   const m = new Map();
   for (const it of state.items) for (const k of (it.knowledgePoints?.length ? it.knowledgePoints : [it.topic || '未分类'])) {
@@ -1481,7 +1501,7 @@ ${list}
     if (!r || !Array.isArray(r.weakPoints)) throw { code:'invalid_json' };
     r.order = items.map((_, i) => i + 1); r.ids = items.map(i => i.id);
     r.count = state.items.length; r.createdAt = Date.now();
-    lsSet('cuoti-report-' + curPid, JSON.stringify(r));
+    lsSet('cuoti-report-' + rk(), JSON.stringify(r));
   } catch (err) { weak.busy = false; renderWeak(); $('#wstatus').textContent = errText(err); $('#wstatus').classList.add('err'); return; }
   weak.busy = false; renderWeak();
 }
@@ -1509,7 +1529,7 @@ ${FIG_SPEC}`;
     const d = parseJSON(await callLLM(prompt, null));
     if (!d || !Array.isArray(d.questions) || !d.questions.length) throw { code:'invalid_json' };
     d.createdAt = Date.now(); d.kps = pts;
-    lsSet('cuoti-drill-' + curPid, JSON.stringify(d));
+    lsSet('cuoti-drill-' + rk(), JSON.stringify(d));
     weak.drillBusy = false; renderWeak();
     $('#dstatus').textContent = `已生成 ${d.questions.length} 道题，可以点“去打印”。`;
   } catch (err) { weak.drillBusy = false; renderWeak(); $('#dstatus').textContent = errText(err); $('#dstatus').classList.add('err'); }
@@ -1555,6 +1575,20 @@ function switchProfile(id){
   syncGrade(); renderProfileBtn(); renderResult(); renderExamPages(); renderBook(); setView(state.view);
   return true;
 }
+function renderSubj(){
+  $('#subjs').innerHTML = SUBJECTS.map(sj => { const n = state.all.filter(i => i.profileId === curPid && subjOf(i) === sj).length;
+    return `<button class="subj" data-subj="${sj}" aria-pressed="${sj === curSubj}">${sj}${n ? `<small>${n}</small>` : ''}</button>`; }).join('');
+  $('#subjName').textContent = curSubj === '其他' ? '' : curSubj; document.title = (curSubj === '其他' ? '' : curSubj) + '错题本';
+}
+function switchSubject(sj){
+  if (sj === curSubj) return;
+  if (exam.running || exam.detecting) { setEStatus('正在识别或分析，等完成后再切换科目。', true); return; }
+  curSubj = sj; lsSet('cuoti-subject', sj); sortItems();
+  state.printSel = null; state.open.clear(); state.filter = { topic:'全部', type:'全部', status:'全部' };
+  state.current = null; state.saved = false; exam.found = []; exam.pages = [];
+  renderSubj(); renderResult(); renderExamPages(); renderBook(); setView(state.view);
+}
+$('#subjs').addEventListener('click', e => { const b = e.target.closest('[data-subj]'); if (b) switchSubject(b.dataset.subj); });
 function alertProf(m){ $('#profStatus').textContent = m; }
 
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
@@ -1580,7 +1614,7 @@ $('#profList').addEventListener('click', async e => {
     for (const it of state.all.filter(i => i.profileId === id)) { if (idbOK) await idb.del(it.id).catch(() => {}); }
     state.all = state.all.filter(i => i.profileId !== id);
     profiles = profiles.filter(p => p.id !== id);
-    try { localStorage.removeItem('cuoti-report-' + id); localStorage.removeItem('cuoti-drill-' + id); } catch {}
+    try { for (const sj of SUBJECTS) { localStorage.removeItem('cuoti-report-' + rk(id, sj)); localStorage.removeItem('cuoti-drill-' + rk(id, sj)); } } catch {}
     profDel = null;
     if (curPid === id) switchProfile(profiles[0].id); else saveProfiles();
     renderProfDlg(); renderProfileBtn(); afterChange();
@@ -1647,8 +1681,9 @@ function applySettingsIfEmpty(s){ if (!s || !s.key) return false; const cur = ge
 function localMeta(){
   const reports = {}, drills = {};
   for (const p of profiles) {
-    try { const r = lsGet('cuoti-report-' + p.id); if (r) reports[p.id] = JSON.parse(r); } catch {}
-    try { const d = lsGet('cuoti-drill-' + p.id); if (d) drills[p.id] = JSON.parse(d); } catch {}
+    for (const sj of SUBJECTS) { const k = rk(p.id, sj);
+      try { const r = lsGet('cuoti-report-' + k); if (r) reports[k] = JSON.parse(r); } catch {}
+      try { const d = lsGet('cuoti-drill-' + k); if (d) drills[k] = JSON.parse(d); } catch {} }
   }
   return { app: 'cuotiben', version: 3, profiles, reports, drills, deleted: getTomb(), settings: settingsForBackup() };
 }

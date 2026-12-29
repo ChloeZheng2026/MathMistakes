@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>数学错题本</title>
+<title>错题本</title>
 <script>
 window.MathJax = {
   tex: { inlineMath: [['$','$'],['\\(','\\)']], displayMath: [['$$','$$'],['\\[','\\]']] },
@@ -81,6 +81,10 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.ok{background:var(--green-soft);color:var(--green)}
 .chip.todo{background:var(--amber-soft);color:var(--amber)}
 .chip.due{background:#e8f0fe;color:#1a56db}
+.subjs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.subj{border:1px solid var(--line);background:var(--card);color:inherit;border-radius:999px;padding:5px 13px;font-size:14px;cursor:pointer;font-family:inherit}
+.subj small{margin-left:4px;font-size:11px;opacity:.6}
+.subj[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--card)}
 .sec{padding:16px 20px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:84px minmax(0,1fr);gap:4px 16px}
 .sec:last-child{border-bottom:0}
 @media (max-width:560px){.sec{grid-template-columns:minmax(0,1fr)}}
@@ -372,7 +376,8 @@ dialog{overflow:auto}
 <div class="wrap">
   <header>
     <div>
-      <h1>数学<span class="mark">错题</span>本</h1>
+      <h1><span id="subjName">数学</span><span class="mark">错题</span>本</h1>
+      <div class="subjs" id="subjs" role="group" aria-label="科目"></div>
       <p class="sub">拍照识别题目 → 勾选错题 → 诊断错因和母题 → 同类题巩固 → 找出薄弱点 → 打印练习</p>
     </div>
     <div class="hdr-r">
@@ -584,6 +589,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261229c"></script>
+<script src="app.js?v=20261229d"></script>
 </body>
 </html>
