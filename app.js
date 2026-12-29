@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229r';
+const APP_VER = '20261229s';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -981,7 +981,7 @@ function renderPrint(){
   const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
   for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
   const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`;
-  $('#plist').innerHTML = (act.length ? act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
+  $('#plist').innerHTML = (act.length ? `<div class="pgrp">要练的题（${act.length} 道）：未掌握和该复习的</div>` + act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
     + (wait.length ? `<details class="pwait"><summary>已掌握、还没到复习时间（${wait.length} 道）</summary>${wait.map(row).join('')}</details>` : '')
     + (nDone ? `<p class="hint" style="margin:6px 0 0">${nDone} 道题两次复习都做对了，已从这里移走（错题集里还能看到）。</p>` : '')
     + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
@@ -998,6 +998,8 @@ document.querySelectorAll('#psrc [data-src]').forEach(b => b.addEventListener('c
 document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener('click', () => { paperTab = b.dataset.paper; renderPrint(); }));
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
 $('#optClean').checked = lsGet('cuoti-clean') !== '0';
+$('#optSpace').checked = lsGet('cuoti-space') === '1';
+$('#optSpace').addEventListener('change', e => lsSet('cuoti-space', e.target.checked ? '1' : '0'));
 $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
 $('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !(i.mastered && (i.reviewStage || 0) >= REVIEW_DAYS.length)).map(i => i.id)); renderPrint(); });
