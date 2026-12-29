@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229w';
+const APP_VER = '20261229x';
 document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; });
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; }, 0);
 (async () => {
@@ -983,7 +983,7 @@ function renderPrint(){
   const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
   for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
   const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`;
-  $('#plist').innerHTML = (act.length ? `<div class="pgrp">要练的 ${act.length} 道</div>` + act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
+  $('#plist').innerHTML = (act.length ? act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
     + (wait.length ? `<details class="pwait"><summary>已掌握 ${wait.length} 道（没到复习时间）</summary>${wait.map(row).join('')}</details>` : '')
     + (nDone ? `<p class="hint" style="margin:6px 0 0">复习完的 ${nDone} 道已移走</p>` : '')
     + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
