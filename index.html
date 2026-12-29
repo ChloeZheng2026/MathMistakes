@@ -88,6 +88,7 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.due{background:#e8f0fe;color:#1a56db}
 .chip.dup{background:#fff4e5;color:#b45309;border:1px solid #f5c98a}
 .pwait{margin-top:6px}
+.epage .pcrop{display:block;margin:4px auto 0;padding:3px 8px;font-size:12px}
 .pgrp{font-size:12.5px;color:var(--muted);margin:2px 0 4px}
 .pwait>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:4px 0}
 .upd{font-size:13px;color:var(--muted);margin:2px 2px 10px}
@@ -452,6 +453,7 @@ dialog{overflow:auto}
         <label class="drop" id="edrop" style="min-height:90px">
           <div><b>也可以把图片、PDF 拖到这里，或粘贴截图</b><span id="edropTip">尽量拍正、光线均匀</span></div>
         </label>
+        <label class="chk"><input type="checkbox" id="ecropfirst"> 拍完先框出要识别的题（只识别框里的）</label>
         <label class="chk"><input type="checkbox" id="eauto" checked> 拍完自动识别，不用再点按钮</label>
         <div class="epages" id="epages"></div>
         <label class="lbl" for="egrade" hidden>年级</label>
@@ -536,8 +538,8 @@ dialog{overflow:auto}
 
 <dialog id="cropDlg">
   <div class="dlg">
-    <div class="dlg-head"><h2 id="cropTitle">框选题目</h2><button class="btn primary sm" id="cropOk" type="button" disabled>用这块</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
-    <p class="hint" style="margin:0 0 8px">在图上按住拖动，框住这道题（含图形）。</p>
+    <div class="dlg-head"><h2 id="cropTitle">框选题目</h2><button class="btn sm" id="cropAll" type="button" hidden>用整张</button><button class="btn primary sm" id="cropOk" type="button" disabled>用这块</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
+    <p class="hint" id="cropHint" style="margin:0 0 8px">在图上按住拖动，框住这道题（含图形）。</p>
     <div style="overflow:auto;max-height:calc(100vh - 200px)"><canvas id="cropCanvas" style="touch-action:none;cursor:crosshair;display:block;max-width:100%"></canvas></div>
   </div>
 </dialog>
@@ -604,6 +606,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261229s"></script>
+<script src="app.js?v=20261229u"></script>
 </body>
 </html>

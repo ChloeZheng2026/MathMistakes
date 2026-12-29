@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229s';
+const APP_VER = '20261229u';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -830,7 +830,7 @@ function buildAnswers(items, o){
   return h;
 }
 /* 有图时去掉【含图】那一句说明，小问保留 */
-const qText = a => (a.figure || a.image) ? qlay(String(a.question || '').replace(/\\n(?![a-z])/g, '\n')).split('\n').filter(l => !/^\s*【含图】/.test(l)).join('\n').replace(/【含图】[^\n(（]*/g, '').trim() : (a.question || '');
+const qText = a => (a.figure || a.image) ? qlay(String(a.question || '').replace(/\\n(?![a-z])/g, '\n')).split('\n').filter(l => !/^\s*【含图】/.test(l)).reduce((acc, l) => { const opt = /^\s*[A-H][.．、]?\s*$/.test(l); if (opt && acc.lastOpt) acc.out[acc.out.length - 1] += '　' + l.trim(); else acc.out.push(opt ? l.trim() : l); acc.lastOpt = opt; return acc; }, { out: [], lastOpt: false }).out.join('\n').replace(/【含图】[^\n(（]*/g, '').trim() : (a.question || '');
 /* ---------- 扫描效果：背景变白、去阴影、去掉红笔蓝笔 ---------- */
 function loadURL(u){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; }); }
 async function cleanScan(url){
@@ -999,6 +999,8 @@ document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
 $('#optClean').checked = lsGet('cuoti-clean') !== '0';
 $('#optSpace').checked = lsGet('cuoti-space') === '1';
+$('#ecropfirst').checked = lsGet('cuoti-cropfirst') !== '0';
+$('#ecropfirst').addEventListener('change', e => lsSet('cuoti-cropfirst', e.target.checked ? '1' : '0'));
 $('#optSpace').addEventListener('change', e => lsSet('cuoti-space', e.target.checked ? '1' : '0'));
 $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
@@ -1088,22 +1090,26 @@ async function addPdf(f){
   } catch (e) { setEStatus('PDF 打不开：' + (e && e.message || e) + '。可以在微信里打开后截图再导入', true); }
 }
 async function addExamFiles(files){
+  const fresh = [];
   if (exam.batchDone && !exam.detecting && !exam.running) clearExam();   // 上一批已经全部加入错题集，新拍的照片从头开始
   for (const f of files) {
     if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) { await addPdf(f); continue; }
     if (!f.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|gif|bmp)$/i.test(f.name || '')) { setEStatus(`「${f.name}」不是图片或 PDF。Word 文件请先在微信里打开，截图或另存为 PDF 再导入`, true); continue; }
     try {
       const img = await loadImg(f);
-      exam.pages.push({ img, thumb: scale(img, 300).toDataURL('image/jpeg', .7) });
+      exam.pages.push({ img, thumb: scale(img, 300).toDataURL('image/jpeg', .7) }); fresh.push(exam.pages.length - 1);
     } catch { setEStatus('有一张图片打不开，换成 JPG 或 PNG 再试', true); }
   }
   renderExamPages();
+  if ($('#ecropfirst').checked) for (const i of fresh) await cropPage(i, fresh.length > 1 ? `（${fresh.indexOf(i) + 1}/${fresh.length}）` : '');
   if ($('#eauto').checked && exam.pages.some(p => !p.scanned)) detect();
 }
+document.addEventListener('click', e => { const b = e.target.closest('[data-pcrop]'); if (b) cropPage(+b.dataset.pcrop); });
 function renderExamPages(){
   $('#epages').innerHTML = exam.pages.map((p, i) => `
     <figure class="epage"><img src="${p.thumb}" alt="试卷第${i+1}页"><figcaption>第 ${i+1} 页</figcaption>
-    <button class="x" data-del="${i}" aria-label="删除第${i+1}页" ${exam.detecting || exam.running ? 'disabled' : ''}>×</button></figure>`).join('');
+    <button class="x" data-del="${i}" aria-label="删除第${i+1}页" ${exam.detecting || exam.running ? 'disabled' : ''}>×</button>
+    ${!p.scanned && !exam.detecting && !exam.running ? `<button class="btn sm pcrop" data-pcrop="${i}" type="button">✂ 裁剪</button>` : ''}</figure>`).join('');
   $('#edetect').disabled = !exam.pages.length || exam.detecting || exam.running;
   $('#eclear').hidden = !(exam.pages.length || exam.found.length) || exam.detecting || exam.running;
 }
@@ -1159,7 +1165,7 @@ const DETECT = `这是学生做过、已经批改或自己标记过的一页数�
 只输出一个 JSON 对象，不要其他文字：
 {"wrong":[{"no":"大题题号，如 7","question":"完整誊写这道题：大题题干加上它的全部小问，按照片里的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生原来写的答案或错误结果，看不清就写空字符串","mark":"标记方式：圈/叉/扣分/订正/其他"}]}
 要求：
-- 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 题目里有图（包括选项是图的）：question 只誊写印刷的文字，不要用文字描述图；选项是图的写成“A.（见图）　B.（见图）　C.（见图）”放在同一行；question 末尾只加“【含图】”三个字。另加字段 "figDesc"，用一两句话写清图里解题需要的关键信息（每个图选项分别说明）。
 - 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。
@@ -1175,7 +1181,7 @@ const GRADE = `这是学生做完的一页数学试卷/作业，还没有批改�
 - 选择题、填空题看最终结果；解答题还要看过程，结论对但关键步骤错误也判 wrong 并说明。
 - 没有作答的题判 wrong，reason 写“未作答”。
 - 不确定的宁可判 unsure，不要硬判。
-- 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 题目里有图（包括选项是图的）：question 只誊写印刷的文字，不要用文字描述图；选项是图的写成“A.（见图）　B.（见图）　C.（见图）”放在同一行；question 末尾只加“【含图】”三个字。另加字段 "figDesc"，用一两句话写清图里解题需要的关键信息（每个图选项分别说明）。
 - 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
@@ -1185,7 +1191,7 @@ const LIST = `这是学生拍的一道或几道数学题（可能是整页试卷
 只输出一个 JSON 对象，不要其他文字：
 {"items":[{"no":"题号，没有题号就按顺序写 1、2、3","question":"完整誊写这道题：大题题干加上它的全部小问，按照片里的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），有小问的分别写，如 (1)3个 (2)25块；没写或看不清就写空字符串","mark":"如果这题有批改标记（打叉、圈、扣分）就写“叉”“圈”“扣分”，没有就写空字符串"}]}
 要求：
-- 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
+- 题目里有图（包括选项是图的）：question 只誊写印刷的文字，不要用文字描述图；选项是图的写成“A.（见图）　B.（见图）　C.（见图）”放在同一行；question 末尾只加“【含图】”三个字。另加字段 "figDesc"，用一两句话写清图里解题需要的关键信息（每个图选项分别说明）。
 - 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
@@ -1224,13 +1230,13 @@ async function detect(manual){
       if (grading) {
         for (const w of (j.items || [])) {
           const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
-          found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '',
+          found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '',
             correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
         }
       } else if (picking) {
-        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
+        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
       } else {
-        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
+        for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
       }
       const need = found.slice(start).filter(f => !f.crop && /【含图】|含图|如图|下图|图中/.test(f.question));
       if (need.length) {
@@ -1299,7 +1305,7 @@ function ecardHTML(f){
       ${lock || !canMerge(f) ? '' : `<button class="btn sm ghost" data-act="merge" title="和上一题是同一道大题的话，合成一题">并入上一题</button>`}${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
     </div>
     <div class="ecard-b">
-      <div class="eprev">${tx(f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
+      <div class="eprev">${tx(f.crop || exam.pages[f.page] ? qText({ question: f.question, image: 1 }) : f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
       ${f.listed && f.studentAnswer ? `<div class="egrade"><span>作答：${tx(f.studentAnswer)}</span></div>` : ''}
       ${f.verdict ? `<div class="egrade"><span>作答：${tx(f.studentAnswer) || '—'}</span>${f.correctAnswer ? `<span>正确答案：${tx(f.correctAnswer)}</span>` : ''}${f.reason && f.verdict !== 'right' ? `<span class="why">${tx(f.reason)}</span>` : ''}</div>` : ''}
       ${lock ? '' : `<details class="eedit"><summary>修改题目文字</summary>
@@ -1429,6 +1435,7 @@ async function analyzeExamItem(f, signal){
   if (f.crop) prompt += `附图是这道错题的局部截图。\n`;
   else if (page) prompt += solo ? `附图是这道错题的照片。\n` : `附图里有好几道题，只分析其中的第 ${f.no} 题，其他题不要管。\n`;
   if (f.question) prompt += `题目文字（已识别，若与图片不符以图片为准）：${f.question}\n`;
+  if (f.figDesc) prompt += `图的说明（识别时记下的，仅供参考，以图片为准）：${f.figDesc}\n`;
   if (f.studentAnswer) prompt += `学生原作答：${f.studentAnswer}\n`;
   if (f.reason && f.verdict) prompt += `批改意见（仅供参考）：${f.reason}${f.correctAnswer ? `；参考正确答案：${f.correctAnswer}` : ''}\n`;
   prompt += `\n请：确认题目 → 诊断错因 → 归纳出这道题背后的母题与通法 → 给出规范完整的解题过程 → 一句话总结。\n\n` + FORMAT;
@@ -1478,7 +1485,21 @@ async function runExam(){
 
 /* 框选配图 */
 const cropDlg = $('#cropDlg'), ccv = $('#cropCanvas');
+cropDlg.addEventListener('close', finishCrop);
+$('#cropAll').addEventListener('click', () => cropDlg.close());
 let cropTarget = null, cropRect = null, cropScale = 1, dragStart = null;
+let cropDone = null;
+/* 拍完先框出要识别的部分（不想识别整页时用） */
+function cropPage(i, tag = ''){
+  return new Promise(res => {
+    cropDone = res;
+    openCrop({ page: i, pageMode: true, no: '' });
+    $('#cropTitle').textContent = '框出要识别的题' + tag;
+    $('#cropHint').textContent = '按住拖动，框住要识别的那几道题，其他题就不会被识别。不用裁就点「用整张」。';
+    $('#cropOk').textContent = '用这块'; $('#cropAll').hidden = false;
+  });
+}
+function finishCrop(){ const d = cropDone; cropDone = null; $('#cropAll').hidden = true; $('#cropHint').textContent = '在图上按住拖动，框住这道题（含图形）。'; d && d(); }
 function openCrop(f){
   cropTarget = f; cropRect = null;
   const img = exam.pages[f.page].img;
@@ -1509,11 +1530,19 @@ ccv.addEventListener('pointermove', e => {
 ccv.addEventListener('pointerup', () => { dragStart = null; $('#cropOk').disabled = !(cropRect && cropRect.w > 12 && cropRect.h > 12); });
 $('#cropOk').addEventListener('click', () => {
   if (!cropRect || !cropTarget) return;
+  if (cropTarget.pageMode && (cropRect.w < 12 || cropRect.h < 12)) return;
   const img = exam.pages[cropTarget.page].img, k = 1 / cropScale;
   const sx = cropRect.x * k, sy = cropRect.y * k, sw = cropRect.w * k, sh = cropRect.h * k;
   const m = Math.min(1, 1400 / Math.max(sw, sh));
   const c = document.createElement('canvas'); c.width = Math.round(sw * m); c.height = Math.round(sh * m);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  if (cropTarget.pageMode) {   // 裁整页：换掉这一页的照片
+    const m2 = Math.min(1, 2400 / Math.max(sw, sh)), c2 = document.createElement('canvas'); c2.width = Math.round(sw * m2); c2.height = Math.round(sh * m2);
+    const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.drawImage(img, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
+    const pg = exam.pages[cropTarget.page]; const ni = new Image(); ni.src = c2.toDataURL('image/jpeg', .9);
+    ni.onload = () => { pg.img = ni; pg.thumb = scale(ni, 300).toDataURL('image/jpeg', .7); renderExamPages(); cropDlg.close(); };
+    return;
+  }
   g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
   cropTarget.crop = c.toDataURL('image/jpeg', .82);
   cropDlg.close(); renderExam();
