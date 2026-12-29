@@ -88,6 +88,8 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.due{background:#e8f0fe;color:#1a56db}
 .chip.dup{background:#fff4e5;color:#b45309;border:1px solid #f5c98a}
 .pwait{margin-top:6px}
+.popts>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:6px 0}
+.popts .opts{margin-top:4px}
 .epage .pcrop{display:block;margin:4px auto 0;padding:3px 8px;font-size:12px}
 .pgrp{font-size:12.5px;color:var(--muted);margin:2px 0 4px}
 .pwait>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:4px 0}
@@ -453,7 +455,7 @@ dialog{overflow:auto}
         <label class="drop" id="edrop" style="min-height:90px">
           <div><b>也可以把图片、PDF 拖到这里，或粘贴截图</b><span id="edropTip">尽量拍正、光线均匀</span></div>
         </label>
-        <label class="chk"><input type="checkbox" id="ecropfirst"> 拍完先框出要识别的题（只识别框里的）</label>
+        <input type="checkbox" id="ecropfirst" checked hidden>
         <label class="chk"><input type="checkbox" id="eauto" checked> 拍完自动识别，不用再点按钮</label>
         <div class="epages" id="epages"></div>
         <label class="lbl" for="egrade" hidden>年级</label>
@@ -487,7 +489,7 @@ dialog{overflow:auto}
         <div class="seg" id="psrc"><button data-src="items" aria-pressed="true">错题集</button><button data-src="drill" aria-pressed="false">专项巩固卷</button></div>
         <div id="pDrillInfo" class="mt" hidden></div>
         <div id="pSelBox">
-        <span class="lbl">选择要打印的错题</span>
+        <span class="lbl">选题</span>
         <div class="row">
           <button class="btn sm" id="selTodo">只选未掌握</button>
           <button class="btn sm" id="selDue" hidden>该复习</button>
@@ -497,21 +499,19 @@ dialog{overflow:auto}
         <div class="plist" id="plist"></div>
         <div id="pfigBox" class="mt" hidden></div>
         </div>
-        <span class="lbl">练习卷</span>
-        <div class="opts">
-          <label><input type="checkbox" id="optSpace"> 每题下面留作答空间</label>
-          <label><input type="checkbox" id="optClean" checked> 题目照片做扫描处理（背景变白，去掉红笔、蓝笔痕迹）</label>
-          <label id="optPhotoRow"><input type="checkbox" id="optPhoto"> 附上原题照片（照片里可能有当时的错误作答）</label>
-        </div>
-        <span class="lbl">答案卷</span>
-        <div class="opts">
-          <label><input type="checkbox" id="optDetail" checked> 附错因、母题和完整解析（不勾只印答案）</label>
-        </div>
         <div class="row mt">
           <button class="btn blue" id="doPrint">打印练习卷</button>
           <button class="btn" id="doPdf">导出 PDF</button>
         </div>
-        <p class="hint">先打印练习卷给孩子做，做完切到“答案卷”再打印一份校对。孩子做完后，在答案卷上逐题点「对」「错」再保存，全对的错题会自动变成「已掌握」。</p>
+        <details class="popts mt"><summary>打印选项</summary>
+        <div class="opts">
+          <label><input type="checkbox" id="optSpace"> 每题留作答空间</label>
+          <label><input type="checkbox" id="optClean" checked> 照片做扫描处理（变白、去红蓝笔）</label>
+          <label id="optPhotoRow"><input type="checkbox" id="optPhoto"> 附原题照片</label>
+          <label><input type="checkbox" id="optDetail" checked> 答案卷附解析</label>
+        </div></details>
+        <details class="popts"><summary>怎么用</summary>
+        <p class="hint">先打印练习卷给孩子做，做完切到「答案卷」对答案。在答案卷上逐题点「对」「错」再保存：全对的自动变成已掌握，巩固题做错的会再加一道新题。已掌握的题 1 周、1 个月后会回到这里提醒复习。</p></details>
       </div>
       <div style="min-width:0">
         <div class="ptabs" role="tablist">
@@ -603,9 +603,10 @@ dialog{overflow:auto}
       <button class="btn sm ghost" type="button" id="upReset">清零</button>
     </div>
     <p class="hint">默认是 Seed 2.1 Turbo 的价格（输入 3、输出 15）。换了模型就在这里改成对应的单价。</p>
+    <p class="hint" id="appVer" style="text-align:center;margin:14px 0 0"></p>
   </form>
 </dialog>
 
-<script src="app.js?v=20261229u"></script>
+<script src="app.js?v=20261229w"></script>
 </body>
 </html>

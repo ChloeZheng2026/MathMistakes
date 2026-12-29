@@ -1,5 +1,7 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229u';
+const APP_VER = '20261229w';
+document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; });
+setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; }, 0);
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -898,7 +900,7 @@ function renderFigBox(items){
   const need = items.filter(needFig);
   if (printSrc !== 'items' || (!need.length && !figBusy)) { box.hidden = true; return; }
   box.hidden = false;
-  if (!figBusy) box.innerHTML = `<p class="hint" style="margin:0 0 6px">有 ${need.length} 道题带图，但还没有重画的图（现在先用照片代替，照片上可能有孩子画的线）。</p><button class="btn sm blue" id="pfigGo">补画配图</button>`;
+  if (!figBusy) box.innerHTML = `<button class="btn sm" id="pfigGo">补画配图（${need.length} 道）</button> <span class="hint">现在先用照片</span>`;
 }
 document.addEventListener('click', async e => {
   if (e.target.id !== 'pfigGo' || figBusy) return;
@@ -981,9 +983,9 @@ function renderPrint(){
   const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
   for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
   const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`;
-  $('#plist').innerHTML = (act.length ? `<div class="pgrp">要练的题（${act.length} 道）：未掌握和该复习的</div>` + act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
-    + (wait.length ? `<details class="pwait"><summary>已掌握、还没到复习时间（${wait.length} 道）</summary>${wait.map(row).join('')}</details>` : '')
-    + (nDone ? `<p class="hint" style="margin:6px 0 0">${nDone} 道题两次复习都做对了，已从这里移走（错题集里还能看到）。</p>` : '')
+  $('#plist').innerHTML = (act.length ? `<div class="pgrp">要练的 ${act.length} 道</div>` + act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
+    + (wait.length ? `<details class="pwait"><summary>已掌握 ${wait.length} 道（没到复习时间）</summary>${wait.map(row).join('')}</details>` : '')
+    + (nDone ? `<p class="hint" style="margin:6px 0 0">复习完的 ${nDone} 道已移走</p>` : '')
     + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
   $('#doPrint').disabled = !state.printSel.size;
   $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
@@ -999,8 +1001,6 @@ document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
 $('#optClean').checked = lsGet('cuoti-clean') !== '0';
 $('#optSpace').checked = lsGet('cuoti-space') === '1';
-$('#ecropfirst').checked = lsGet('cuoti-cropfirst') !== '0';
-$('#ecropfirst').addEventListener('change', e => lsSet('cuoti-cropfirst', e.target.checked ? '1' : '0'));
 $('#optSpace').addEventListener('change', e => lsSet('cuoti-space', e.target.checked ? '1' : '0'));
 $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
@@ -1223,17 +1223,18 @@ async function detect(manual){
       $('#eprog').textContent = `正在${verb}${pg}…`;
       renderExam();
       const url = scale(exam.pages[i].img, 2000).toDataURL('image/jpeg', .85);
-      const raw = await callLLM((grading ? GRADE : picking ? LIST : DETECT) + `\n学生年级：${$('#grade').value}。判断对错时按这个年级的要求和方法来演算。`, url, {
-        signal: exam.ctrl.signal, think: grading ? 'enabled' : undefined,
+      const cut = !!exam.pages[i].cropped, gradingP = grading && !cut, pickingP = picking || cut;   // 框选过的照片：框里的就是要加的错题
+      const raw = await callLLM((gradingP ? GRADE : pickingP ? LIST : DETECT) + `\n学生年级：${$('#grade').value}。判断对错时按这个年级的要求和方法来演算。`, url, {
+        signal: exam.ctrl.signal, think: gradingP ? 'enabled' : undefined,
         onText: (t, th) => { $('#eprog').textContent = `正在${verb}${pg}…（${t ? '已写出 ' + t.length + ' 字' : th ? '逐题演算中 ' + th + ' 字' : '读图中'}）`; } });
       const j = parseJSON(raw); exam.pages[i].scanned = true; const start = found.length;
-      if (grading) {
+      if (gradingP) {
         for (const w of (j.items || [])) {
           const v = ['right','wrong','unsure'].includes(w.verdict) ? w.verdict : 'unsure';
           found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '',
             correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
         }
-      } else if (picking) {
+      } else if (pickingP) {
         for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
       } else {
         for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', figDesc: w.figDesc || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
@@ -1494,8 +1495,8 @@ function cropPage(i, tag = ''){
   return new Promise(res => {
     cropDone = res;
     openCrop({ page: i, pageMode: true, no: '' });
-    $('#cropTitle').textContent = '框出要识别的题' + tag;
-    $('#cropHint').textContent = '按住拖动，框住要识别的那几道题，其他题就不会被识别。不用裁就点「用整张」。';
+    $('#cropTitle').textContent = '框出错题' + tag;
+    $('#cropHint').textContent = '按住拖动，框住做错的题，框里的题会直接加进来。整张都要就点「用整张」。';
     $('#cropOk').textContent = '用这块'; $('#cropAll').hidden = false;
   });
 }
@@ -1539,7 +1540,7 @@ $('#cropOk').addEventListener('click', () => {
   if (cropTarget.pageMode) {   // 裁整页：换掉这一页的照片
     const m2 = Math.min(1, 2400 / Math.max(sw, sh)), c2 = document.createElement('canvas'); c2.width = Math.round(sw * m2); c2.height = Math.round(sh * m2);
     const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.drawImage(img, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
-    const pg = exam.pages[cropTarget.page]; const ni = new Image(); ni.src = c2.toDataURL('image/jpeg', .9);
+    const pg = exam.pages[cropTarget.page]; pg.cropped = true; const ni = new Image(); ni.src = c2.toDataURL('image/jpeg', .9);
     ni.onload = () => { pg.img = ni; pg.thumb = scale(ni, 300).toDataURL('image/jpeg', .7); renderExamPages(); cropDlg.close(); };
     return;
   }
