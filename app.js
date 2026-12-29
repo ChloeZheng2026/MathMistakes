@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229q';
+const APP_VER = '20261229r';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -720,7 +720,7 @@ function renderBook(){
       <button class="ihead" data-act="open" data-id="${i.id}" aria-expanded="${open}">
         ${i.image ? `<img src="${i.image}" alt="">` : `<span class="ph">题</span>`}
         <span style="min-width:0"><span class="tt" style="display:block">${esc(i.title)}</span>
-          <span class="meta"><span class="date">加入 ${fmtDate(i.createdAt)}${i.updatedAt && dayKey(i.updatedAt) !== dayKey(i.createdAt) ? ` · 更新 ${fmtDate(i.updatedAt)}` : ''}</span><span>${esc(i.topic || '')}</span><span class="chip err">${esc(i.errorType || '')}</span></span></span>
+          <span class="meta">${findDup(i.question, i.id) ? '<span class="chip dup">可能重复</span>' : ''}<span class="date">加入 ${fmtDate(i.createdAt)}${i.updatedAt && dayKey(i.updatedAt) !== dayKey(i.createdAt) ? ` · 更新 ${fmtDate(i.updatedAt)}` : ''}</span><span>${esc(i.topic || '')}</span><span class="chip err">${esc(i.errorType || '')}</span></span></span>
         ${statusChip(i)}
       </button>
       ${open ? sheetHTML(i, { key: i.id, image: i.image, item: i, foot }) : ''}
@@ -1241,6 +1241,7 @@ async function detect(manual){
       }
     }
     exam.found = found.sort((a, b) => a.page - b.page);
+    exam.dupN = markDups(exam.found.filter(f => !f.dupChecked && (f.dupChecked = true)));
     if (grading) {
       const c = k => found.filter(f => f.verdict === k).length;
       setEStatus(found.length ? `批改完成：共 ${found.length} 题，判对 ${c('right')}，判错 ${c('wrong')}，拿不准 ${c('unsure')}。请核对判错和拿不准的题。` : '没认出题目，换一张更清楚的照片试试。', !found.length);
@@ -1249,6 +1250,7 @@ async function detect(manual){
     } else {
       setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
     }
+    if (exam.dupN) $('#estatus').textContent += ` 其中 ${exam.dupN} 道错题集里已经有了（标着「已录过」），先没勾上；确实要再加就手动勾上。`;
   } catch (err) {
     setEStatus(errText(err), true);
   } finally {
@@ -1264,6 +1266,23 @@ $('#estop').addEventListener('click', () => { exam.stopScan = true; exam.ctrl &&
 
 const STAT_TXT = { queue:'排队中', ana:'分析中…', prac:'出巩固题…', done:'已加入错题集', err:'失败' };
 const VERDICT = { right:['ok','✓ 判对'], wrong:['err','✗ 判错'], unsure:['todo','? 拿不准'] };
+/* ---------- 重复错题检查 ---------- */
+const qnorm = q => String(q || '').replace(/\\n/g, '').replace(/【含图】[^\n]*/g, '').replace(/[\s$\\{}，。、；：？！,.;:?!（）()「」“”"'【】\[\]_—\-…·]/g, '').toLowerCase();
+function qsim(a, b){
+  a = qnorm(a); b = qnorm(b); if (!a || !b) return 0; if (a === b) return 1;
+  if (Math.min(a.length, b.length) < 6) return 0;
+  const bg = t => { const m = new Map(); for (let i = 0; i < t.length - 1; i++) { const k = t.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const A = bg(a), B = bg(b); let hit = 0; for (const [k, n] of A) hit += Math.min(n, B.get(k) || 0);
+  return 2 * hit / (a.length - 1 + b.length - 1);
+}
+/* 在当前孩子、当前科目的错题集里找同一道题 */
+const findDup = (q, exceptId) => state.items.find(i => i.id !== exceptId && qsim(i.question, q) >= 0.88);
+function markDups(list){
+  let n = 0;
+  for (const f of list) { const d = findDup(f.question); if (d && !f.status) { f.dup = { id: d.id, title: d.title, at: d.createdAt }; f.sel = false; n++; } }
+  return n;
+}
+
 const canMerge = f => { const i = exam.found.indexOf(f), p = exam.found[i - 1]; return !!p && p.page === f.page && !p.status && !f.status; };
 function ecardHTML(f){
   const lock = exam.running || f.status === 'done';
@@ -1273,6 +1292,7 @@ function ecardHTML(f){
       <label class="echk"><input type="checkbox" data-f="sel" ${f.sel ? 'checked' : ''} ${lock ? 'disabled' : ''}> <b>${pageLabel(f.page)}第 ${esc(f.no || '?')} 题</b></label>
       ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : f.mark ? `<span class="chip err">${esc(f.mark)}</span>` : ''}
       ${f.status ? `<span class="chip ${f.status === 'done' ? 'ok' : f.status === 'err' ? 'err' : 'todo'}">${STAT_TXT[f.status]}</span>` : ''}
+      ${f.dup && !f.status ? `<span class="chip dup" title="错题集里的「${esc(f.dup.title)}」">已录过 · ${fmtDate(f.dup.at).slice(5)}</span>` : ''}
       <span style="flex:1"></span>
       ${lock || !canMerge(f) ? '' : `<button class="btn sm ghost" data-act="merge" title="和上一题是同一道大题的话，合成一题">并入上一题</button>`}${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
     </div>
@@ -1387,7 +1407,8 @@ elist.addEventListener('click', e => {
     const pg = +($('#addPage')?.value || 0);
     if (exam.pages.length && /^[第]?\s*[\d一二三四五六七八九十]+[\d()（）.、\s]*题?$/.test(q)) { no = q.replace(/^第|题$/g, '').trim(); q = ''; }   // 只写了题号
     if (!no) { const nums = exam.found.filter(f => f.page === pg).map(f => parseFloat(f.no)).filter(n => isFinite(n)); no = String(nums.length ? Math.floor(Math.max(...nums)) + 1 : exam.found.filter(f => f.page === pg).length + 1); }
-    exam.found.push({ id: uid(), page: pg, no, question: q, studentAnswer: '', mark: '手动添加', sel: true, crop: null, status: '' });
+    exam.found.push({ id: uid(), page: pg, no, question: q, studentAnswer: '', mark: '手动添加', sel: true, crop: null, status: '', dupChecked: true });
+    if (q && markDups([exam.found.at(-1)])) setEStatus('这道题错题集里已经有了，先没勾上。确实要再加一次就手动勾上。', true);
     exam.found.sort((a, b) => a.page - b.page || (parseFloat(a.no) || 0) - (parseFloat(b.no) || 0));
     renderExam();
   }
