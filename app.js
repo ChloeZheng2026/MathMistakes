@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229k';
+const APP_VER = '20261229m';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -47,7 +47,12 @@ let ctrl = null;
 
 /* ---------- helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const tx = s => esc(String(s ?? '').replace(/\\n(?![a-z])/g, '\n')).replace(/\n/g,'<br>');
+/* 题目排版：小问 (1)(2)、①②、【含图】说明各起一行（只动 $…$ 公式以外的文字） */
+const qlay = s => s.split(/(\$\$?[^$]*\$\$?)/).map((seg, i) => i % 2 ? seg : seg
+  .replace(/([^\n\s(（])\s*([(（][1-9]\d?[)）])(?=\s*[\u4e00-\u9fff])/g, (m, a, b) => /[A-Za-z0-9_^]/.test(a) ? m : a + '\n' + b)
+  .replace(/①[^①②③④⑤⑥⑦⑧⑨\n]*(?:[②③④⑤⑥⑦⑧⑨][^①②③④⑤⑥⑦⑧⑨\n]*)+/g, run => { const parts = run.split(/(?=[②③④⑤⑥⑦⑧⑨])/); return parts.some(x => x.trim().length > 12) ? parts.map(x => x.trim()).join('\n') : run; })   // 长的才分行，短选项留在一行
+  .replace(/([^\n])\s*(【含图】)/g, '$1\n$2')).join('');
+const tx = s => esc(qlay(String(s ?? '').replace(/\\n(?![a-z])/g, '\n'))).replace(/\n/g,'<br>');
 const fmtDate = t => { const d=new Date(t); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 function typeset(el){
   const MJ = window.MathJax;
@@ -545,7 +550,7 @@ const FORMAT = `只输出一个 JSON 对象，不要其他文字，不要代码�
  "grade": "年级",
  "topic": "所属章节，如 一元二次方程",
  "knowledgePoints": ["考查的知识点，2-4个"],
- "question": "完整誊写原题（含小问），数学式用 $...$ 包裹的 LaTeX",
+ "question": "完整誊写原题（含小问），按原题的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $...$ 包裹的 LaTeX",
  "figure": "原题的配图：几何图形、坐标系、函数图像、数轴、统计图、表格这类能用线条准确画出来的，按下面【图形格式】重画成对象，还原成干净的原题，学生画的线和写的字不要画；人物、动物、车辆、风景、实物这类插图和情境图不要画，写 {\"photo\":true}，页面会直接用题目照片；没有图写 null",
  "studentAnswer": "识别出的学生错误作答或错误结果，看不到则为空字符串",
  "errorType": "从 概念不清/审题偏差/计算失误/方法不当/知识遗漏/步骤不严谨 中选最主要的一个",
@@ -1106,9 +1111,9 @@ const LOCATE = `在这张数学试卷照片里，找到下面列出的每道题�
 {"boxes":[{"no":"题号","box":[左,上,右,下]}]}
 box 要框住这道题的题干和整幅配图，坐标按整张照片的宽和高换算成 0~1000 的整数（左上角是 0,0，右下角是 1000,1000）。`;
 const DETECT = `这是学生做过、已经批改或自己标记过的一页数学试卷/作业。
-请找出这一页里所有【被标记为做错】的题：被笔圈出来的、打了叉（×）的、扣了分的、旁边写了订正的。没有任何标记的题不要列出，做对（打勾）的题也不要列出。
+请找出这一页里所有【被标记为做错】的题（同一道大题的小问合成一题，不要拆开）：被笔圈出来的、打了叉（×）的、扣了分的、旁边写了订正的。没有任何标记的题不要列出，做对（打勾）的题也不要列出。
 只输出一个 JSON 对象，不要其他文字：
-{"wrong":[{"no":"题号，如 7 或 12(2)","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生原来写的答案或错误结果，看不清就写空字符串","mark":"标记方式：圈/叉/扣分/订正/其他"}]}
+{"wrong":[{"no":"大题题号，如 7","question":"完整誊写这道题：大题题干加上它的全部小问，按照片里的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生原来写的答案或错误结果，看不清就写空字符串","mark":"标记方式：圈/叉/扣分/订正/其他"}]}
 要求：
 - 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
 - 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
@@ -1117,11 +1122,11 @@ const DETECT = `这是学生做过、已经批改或自己标记过的一页数�
 - 如果这一页没有任何做错的标记，输出 {"wrong":[]}。`;
 
 const GRADE = `这是学生做完的一页数学试卷/作业，还没有批改。请你当老师逐题批改：
-1. 认出这一页的每一道题（有小问的按小问分开）和学生写的答案、过程；
+1. 认出这一页的每一道题和学生写的答案、过程（同一道大题的 (1)(2) 等小问合成一题，不要拆开）；
 2. 自己把每道题认真完整地做一遍，得到正确答案；
 3. 对比后给出判定：right（对）、wrong（错）、unsure（拿不准：字迹看不清、题目不完整、过程题无法判断等）。
 只输出一个 JSON 对象，不要其他文字：
-{"items":[{"no":"题号，如 7 或 12(2)","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），没写就写“未作答”","correctAnswer":"正确答案","verdict":"right/wrong/unsure","reason":"一句话：错在哪里，或为什么拿不准；判对的写“正确”"}]}
+{"items":[{"no":"大题题号，如 7","question":"完整誊写这道题：大题题干加上它的全部小问，按照片里的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），没写就写“未作答”","correctAnswer":"正确答案","verdict":"right/wrong/unsure","reason":"一句话：错在哪里，或为什么拿不准，有小问的写清是哪个小问错了（如“(2) 乘法算错”）；全对写“正确”"}]}
 要求：
 - 选择题、填空题看最终结果；解答题还要看过程，结论对但关键步骤错误也判 wrong 并说明。
 - 没有作答的题判 wrong，reason 写“未作答”。
@@ -1132,9 +1137,9 @@ const GRADE = `这是学生做完的一页数学试卷/作业，还没有批改�
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
 
 const LIST = `这是学生拍的一道或几道数学题（可能是整页试卷，也可能只是一道题），上面可能有学生的作答和批改痕迹。
-请把图片里的每一道题都识别出来（有小问的按小问分开），不要判断对错。
+请把图片里的每一道题都识别出来，不要判断对错。同一道大题下面的 (1)(2)(3) 等小问合成一题，不要拆开。
 只输出一个 JSON 对象，不要其他文字：
-{"items":[{"no":"题号，没有题号就按顺序写 1、2、3","question":"完整誊写这道题（是小问的话带上需要的大题题干），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），没写或看不清就写空字符串","mark":"如果这题有批改标记（打叉、圈、扣分）就写“叉”“圈”“扣分”，没有就写空字符串"}]}
+{"items":[{"no":"题号，没有题号就按顺序写 1、2、3","question":"完整誊写这道题：大题题干加上它的全部小问，按照片里的排版换行（题干、每个小问、每行选项各占一行，用 \\n 换行），数学式用 $ 包裹的 LaTeX","studentAnswer":"学生写的答案（关键结果），有小问的分别写，如 (1)3个 (2)25块；没写或看不清就写空字符串","mark":"如果这题有批改标记（打叉、圈、扣分）就写“叉”“圈”“扣分”，没有就写空字符串"}]}
 要求：
 - 题目里有图形的，在 question 末尾加“【含图】”并用一句话描述图形的关键信息。
 - 有配图（插图、几何图形、统计图、表格等）的题，再加一个字段 "figBox":[左,上,右,下]，框住这道题的题干和配图（一定要把整幅配图框全），坐标按整张照片的宽和高换算成 0~1000 的整数；没有配图的题不要写 figBox。
@@ -1217,6 +1222,7 @@ $('#estop').addEventListener('click', () => { exam.stopScan = true; exam.ctrl &&
 
 const STAT_TXT = { queue:'排队中', ana:'分析中…', prac:'出巩固题…', done:'已加入错题集', err:'失败' };
 const VERDICT = { right:['ok','✓ 判对'], wrong:['err','✗ 判错'], unsure:['todo','? 拿不准'] };
+const canMerge = f => { const i = exam.found.indexOf(f), p = exam.found[i - 1]; return !!p && p.page === f.page && !p.status && !f.status; };
 function ecardHTML(f){
   const lock = exam.running || f.status === 'done';
   const v = f.verdict && VERDICT[f.verdict];
@@ -1226,7 +1232,7 @@ function ecardHTML(f){
       ${v ? `<span class="chip ${v[0]}">${v[1]}</span>` : f.mark ? `<span class="chip err">${esc(f.mark)}</span>` : ''}
       ${f.status ? `<span class="chip ${f.status === 'done' ? 'ok' : f.status === 'err' ? 'err' : 'todo'}">${STAT_TXT[f.status]}</span>` : ''}
       <span style="flex:1"></span>
-      ${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
+      ${lock || !canMerge(f) ? '' : `<button class="btn sm ghost" data-act="merge" title="和上一题是同一道大题的话，合成一题">并入上一题</button>`}${lock ? '' : `<button class="btn sm ghost" data-act="rm">删除</button>`}
     </div>
     <div class="ecard-b">
       <div class="eprev">${tx(f.question) || '<span class="hint">（还没有题目文字）</span>'}</div>
@@ -1317,6 +1323,19 @@ elist.addEventListener('change', e => {
 elist.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act, f = exam.found.find(x => x.id === b.closest('.ecard')?.dataset.id);
+  if (act === 'merge' && f) {
+    const i = exam.found.indexOf(f), prev = exam.found[i - 1];
+    if (!prev || prev.page !== f.page || prev.status) return;
+    const stem = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++; const pre = a.slice(0, k), j = Math.max(pre.lastIndexOf('('), pre.lastIndexOf('（')); return j >= 2 ? j : k > 6 ? k : 0; };   // 去掉重复的大题题干
+    const k = stem(prev.question, f.question);
+    prev.question = prev.question.trim() + '\n' + f.question.slice(k).trim();
+    if (f.studentAnswer) prev.studentAnswer = [prev.studentAnswer, f.studentAnswer].filter(Boolean).join('；');
+    if (f.reason && f.reason !== '正确') prev.reason = [prev.reason !== '正确' ? prev.reason : '', f.reason].filter(Boolean).join('；');
+    if (f.verdict && f.verdict !== 'right') prev.verdict = prev.verdict === 'wrong' || f.verdict === 'wrong' ? 'wrong' : 'unsure';
+    prev.correctAnswer = [prev.correctAnswer, f.correctAnswer].filter(Boolean).join('；');
+    prev.sel = prev.sel || f.sel; prev.crop = prev.crop || f.crop;
+    exam.found.splice(i, 1); renderExam(); return;
+  }
   if (act === 'rm' && f) { exam.found = exam.found.filter(x => x !== f); renderExam(); }
   if (act === 'crop' && f) openCrop(f);
   if (act === 'retry' && f) { f.status = ''; f.err = ''; f.sel = true; runExam(); }
