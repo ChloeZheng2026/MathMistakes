@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229g';
+const APP_VER = '20261229k';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -412,6 +412,10 @@ function errText(err){
   if (c === 'unreadable') return '没认出题目：' + err.message + '。可以拍得更清楚些，或直接输入题目文字。';
   if (c === 'network') return '连不上接口（' + (err.message || '网络错误') + '）。请检查网络和“设置”里的接口地址；如果地址正确，可能是该接口不允许网页直接调用。';
   if (c === 'http') {
+    const m = String(err.message || '');
+    if (/SetLimitExceeded|FreeTokens|free\s*(tier|token|quota)|安心体验|推理限额|免费额度/i.test(m)) return '这个模型的免费额度用完了，已经自动停止（开着“安心体验模式”，不会扣钱）。想继续用：在火山方舟控制台「开通管理」里关掉这个模型的安心体验模式，按量付费；或者在“设置”里换一个还有免费额度的模型。';
+    if (/Overdue|欠费|余额不足|insufficient.*(balance|fund)|AccountOverdue/i.test(m)) return '火山引擎账户欠费或余额不足，先到火山引擎控制台充值，再回来重试。';
+    if (/quota|QuotaExceeded|额度/i.test(m)) return '额度不足：' + m + '。到火山方舟控制台看一下这个模型的额度和账户余额。';
     if (err.status === 401) return 'API Key 无效或已过期（401），请在“设置”里重新填写。';
     if (err.status === 404) return '找不到这个模型（404），请检查“设置”里的模型名称，并确认已在方舟控制台开通。';
     if (err.status === 429) return '请求太频繁或额度不足（429），请稍后再试。';
@@ -670,7 +674,16 @@ function renderBook(){
     return;
   }
   if (!shown.length) { list.innerHTML = `<div class="empty"><b>没有符合筛选的错题</b>换个筛选条件试试。</div>`; return; }
-  list.innerHTML = shown.map(i => {
+  const dayKey = t => fmtDate(t || 0), WEEK = '日一二三四五六';
+  const relDay = t => { const d0 = new Date(); d0.setHours(0,0,0,0); const d = new Date(t); d.setHours(0,0,0,0); const n = Math.round((d0 - d) / 864e5);
+    return n === 0 ? '今天' : n === 1 ? '昨天' : n === 2 ? '前天' : n < 7 ? n + ' 天前' : ''; };
+  const dayLabel = t => { const d = new Date(t), r = relDay(t); return `${d.getMonth() + 1}月${d.getDate()}日 星期${WEEK[d.getDay()]}${r ? ' · ' + r : ''}`; };
+  const lastUpd = Math.max(...items.map(i => Math.max(i.updatedAt || 0, i.createdAt || 0)));
+  const weekNew = items.filter(i => Date.now() - (i.createdAt || 0) < 7 * 864e5).length;
+  const cnt = {}; shown.forEach(i => { const k = dayKey(i.createdAt); cnt[k] = (cnt[k] || 0) + 1; });
+  let prevDay = '';
+  list.innerHTML = `<div class="upd">最近更新：<b>${fmtDate(lastUpd)}</b>${relDay(lastUpd) ? `（${relDay(lastUpd)}）` : ''}${weekNew ? `　·　最近 7 天新加 <b>${weekNew}</b> 道` : ''}</div>` + shown.map(i => {
+    const dk = dayKey(i.createdAt), hdr = dk !== prevDay ? `<div class="dayh">${dayLabel(i.createdAt)}<span>${cnt[dk]} 道</span></div>` : ''; prevDay = dk;
     const open = state.open.has(i.id);
     const foot = `
       ${i.mastered ? `<span class="hint" style="margin-right:6px">${reviewNote(i)}</span>` : ''}
@@ -681,11 +694,11 @@ function renderBook(){
       ${state.confirmDel === i.id
         ? `<span class="confirm">确定删除这道错题？<button class="btn sm primary" data-act="del" data-id="${i.id}">删除</button><button class="btn sm" data-act="nodel">保留</button></span>`
         : `<button class="btn sm ghost" data-act="askdel" data-id="${i.id}">删除</button>`}`;
-    return `<div class="item ${i.mastered ? 'mastered' : ''}">
+    return hdr + `<div class="item ${i.mastered ? 'mastered' : ''}">
       <button class="ihead" data-act="open" data-id="${i.id}" aria-expanded="${open}">
         ${i.image ? `<img src="${i.image}" alt="">` : `<span class="ph">题</span>`}
         <span style="min-width:0"><span class="tt" style="display:block">${esc(i.title)}</span>
-          <span class="meta"><span class="date">${fmtDate(i.createdAt)}</span><span>${esc(i.topic || '')}</span><span class="chip err">${esc(i.errorType || '')}</span></span></span>
+          <span class="meta"><span class="date">加入 ${fmtDate(i.createdAt)}${i.updatedAt && dayKey(i.updatedAt) !== dayKey(i.createdAt) ? ` · 更新 ${fmtDate(i.updatedAt)}` : ''}</span><span>${esc(i.topic || '')}</span><span class="chip err">${esc(i.errorType || '')}</span></span></span>
         ${statusChip(i)}
       </button>
       ${open ? sheetHTML(i, { key: i.id, image: i.image, item: i, foot }) : ''}
@@ -1238,14 +1251,11 @@ function renderExam(){
     el.innerHTML = `<div class="sheet"><div class="loading"><div class="pen"></div><b>${grading ? '正在逐题批改…' : '正在找错题…'}</b><div>${grading ? '模型要把每道题都做一遍，一页大约 1～3 分钟' : '一页大约需要 30 秒到 1 分钟'}</div></div></div>`; return;
   }
   const eadd = `<div class="eadd"><b>${exam.found.length ? '漏了题？手动添加' : '没有照片？直接输入题目'}</b>
-      <div class="row">
-        ${exam.pages.length > 1 ? `<select id="addPage">${exam.pages.map((_, i) => `<option value="${i}">第 ${i+1} 页</option>`).join('')}</select>` : ''}
-        <input type="text" id="addNo" placeholder="题号" style="width:80px">
-        <input type="text" id="addQ" placeholder="${exam.pages.length ? '题目文字（可只写题号，之后框选配图）' : '输入或粘贴题目文字'}" style="flex:1;min-width:160px">
-        <button class="btn sm" data-act="add">添加</button>
-      </div></div>`;
+      ${exam.pages.length > 1 ? `<div class="row"><span class="hint" style="margin:0">这道题在</span><select id="addPage">${exam.pages.map((_, i) => `<option value="${i}">第 ${i+1} 页</option>`).join('')}</select></div>` : ''}
+      <textarea id="addQ" rows="5" placeholder="${exam.pages.length ? '输入或粘贴漏掉的题目，也可以只写题号（如 7），之后再框选这道题的图' : '输入或粘贴题目文字，可以连同选项、学生写的答案一起写上'}"></textarea>
+      <div class="row"><button class="btn sm blue" data-act="add">添加这道题</button><span class="hint" style="margin:0">题号自动编</span></div></div>`;
   if (!exam.found.length) {
-    el.innerHTML = (exam.mode === 'pick' ? `<div class="howto">
+    el.innerHTML = (exam.detecting ? '' : eadd) + (exam.mode === 'pick' ? `<div class="howto">
       <h3>拍照改错</h3>
       <ol>
         <li><b>拍照</b>一道题、一整页试卷都可以，可以多张一起上传。</li>
@@ -1269,7 +1279,7 @@ function renderExam(){
         <li><b>拍整页</b>一页拍一张，平铺、光线均匀，能看清字就行，可以多页一起上传。</li>
         <li><b>核对</b>识别出的错题会列在这里，题目文字可以修改，没认出的可以手动添加。</li>
         <li><b>加入错题集</b>勾选的题会逐道分析错因、母题和解法，并各出 2 道巩固题。</li>
-      </ol></div>`) + (exam.detecting ? '' : eadd);
+      </ol></div>`);
     return;
   }
   const sel = exam.found.filter(f => f.sel && f.status !== 'done');
@@ -1311,10 +1321,12 @@ elist.addEventListener('click', e => {
   if (act === 'crop' && f) openCrop(f);
   if (act === 'retry' && f) { f.status = ''; f.err = ''; f.sel = true; runExam(); }
   if (act === 'add') {
-    const no = $('#addNo').value.trim(), q = $('#addQ').value.trim();
-    if (!no && !q) return;
-    if (!exam.pages.length && !q) { setEStatus('没有照片时要输入题目文字', true); return; }
-    exam.found.push({ id: uid(), page: +($('#addPage')?.value || 0), no: no || '?', question: q, studentAnswer: '', mark: '手动添加', sel: true, crop: null, status: '' });
+    let q = $('#addQ').value.trim(), no = '';
+    if (!q) { setEStatus('先输入题目文字', true); return; }
+    const pg = +($('#addPage')?.value || 0);
+    if (exam.pages.length && /^[第]?\s*[\d一二三四五六七八九十]+[\d()（）.、\s]*题?$/.test(q)) { no = q.replace(/^第|题$/g, '').trim(); q = ''; }   // 只写了题号
+    if (!no) { const nums = exam.found.filter(f => f.page === pg).map(f => parseFloat(f.no)).filter(n => isFinite(n)); no = String(nums.length ? Math.floor(Math.max(...nums)) + 1 : exam.found.filter(f => f.page === pg).length + 1); }
+    exam.found.push({ id: uid(), page: pg, no, question: q, studentAnswer: '', mark: '手动添加', sel: true, crop: null, status: '' });
     exam.found.sort((a, b) => a.page - b.page || (parseFloat(a.no) || 0) - (parseFloat(b.no) || 0));
     renderExam();
   }
