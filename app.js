@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229m';
+const APP_VER = '20261229o';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -432,7 +432,7 @@ function errText(err){
 /* ---------- 图形：模型给出坐标，页面自己画成线条图 ---------- */
 const FIG_SPEC = `【图形格式】figure 是一个 JSON 对象，用数学坐标（y 轴向上）描述图形，页面会据此画成线条图。可用字段（不需要的省略）：
 - axes：有坐标系时才写，如 {"x":[-1,5],"y":[-1,4],"ticks":1,"grid":false}，ticks 是刻度间隔
-- points：点，如 [{"id":"A","x":0,"y":0},{"id":"P","x":2,"y":1,"hidden":true}]；默认在点旁写 id，可用 "label" 改写；hidden 为 true 表示只用来定位，不画点不写字
+- points：点，如 [{"id":"A","x":0,"y":0},{"id":"P","x":2,"y":1,"hidden":true}]；默认在点旁写 id，可用 "label" 改写；hidden 为 true 表示只用来定位，不画点不写字；题目原图里没有字母的点（比如线段上的等分点、刻度点），label 写空字符串 ""，不要自己编 P1、P2 这种名字
 - segments：线段，如 [["A","B"],{"from":"B","to":"C","dash":true}]
 - polygons：多边形（浅色填充），如 [["A","B","C"]]
 - circles：圆，如 [{"center":"O","r":2}] 或 [{"center":"O","through":"A"}]
@@ -522,7 +522,7 @@ function figSVG(f){
     for (const p of vis) {
       g += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.open ? 3.2 : 2.3}" class="${p.open ? 'fg-open' : 'fg-pt'}${H(p)}"/>`;
       let [dx, dy] = POS[p.pos] || (() => { const ex = p.x - cx, ey = -(p.y - cy), l = Math.hypot(ex, ey); return l < 1e-6 ? [.7, -.7] : [ex / l, ey / l]; })();
-      const lab = p.label ?? p.id; if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), (/^[A-Za-z][A-Za-z0-9′'_]{0,2}$/.test(String(lab)) ? 'fg-it' : 'fg-t') + H(p));
+      const lab = p.label ?? (/^(P|p|pt|Pt|点|M|N|T)\d+$/.test(String(p.id)) ? '' : p.id); if (lab) g += T(X(p.x) + dx * 12, Y(p.y) + dy * 12, String(lab), (/^[A-Za-z][A-Za-z0-9′'_]{0,2}$/.test(String(lab)) ? 'fg-it' : 'fg-t') + H(p));
     }
     for (const l of (f.labels || [])) if (isFinite(l.x) && isFinite(l.y) && l.text) g += T(X(+l.x), Y(+l.y), l.text, 'fg-t' + H(l));
     return `<svg class="fig" viewBox="-10 -10 ${w + 20} ${h + 20}" width="${w + 20}" role="img" aria-label="题目图形"><defs><marker id="fgArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="currentColor"/></marker><marker id="fgArrowHl" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C8372D"/></marker></defs>${g}</svg>`;
@@ -812,7 +812,8 @@ function buildAnswers(items, o){
   }
   return h;
 }
-const qText = a => (a.figure || a.image) ? String(a.question || '').replace(/【含图】[^【]*$/, '').trim() : (a.question || '');
+/* 有图时去掉【含图】那一句说明，小问保留 */
+const qText = a => (a.figure || a.image) ? qlay(String(a.question || '').replace(/\\n(?![a-z])/g, '\n')).split('\n').filter(l => !/^\s*【含图】/.test(l)).join('\n').replace(/【含图】[^\n(（]*/g, '').trim() : (a.question || '');
 /* ---------- 扫描效果：背景变白、去阴影、去掉红笔蓝笔 ---------- */
 function loadURL(u){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; }); }
 async function cleanScan(url){
@@ -1146,7 +1147,7 @@ const LIST = `这是学生拍的一道或几道数学题（可能是整页试卷
 - 按题号从小到大排列。
 - JSON 字符串里的反斜杠必须写成两个（例如 "\\\\frac{1}{2}"）。`;
 const EMODE = {
-  pick: { btn:'识别题目', tip:'尽量拍正、光线均匀', hint:'识别出照片里的每一道题，由你勾选做错的题。拍一道题、一整页都行，最快。' },
+  pick: { btn:'识别题目', tip:'尽量拍正、光线均匀', hint:'识别出照片里的每一道题，默认全部勾上，你把做对的取消勾选。拍一道题、一整页都行，最快。' },
   grade: { btn:'开始批改', tip:'孩子做完直接拍，不用先批改', hint:'拍孩子做完、还没批改的试卷。模型逐题解一遍再判对错，一页约 1～3 分钟。判错和拿不准的题会自动勾上，请核对后再加入错题集。' },
   mark: { btn:'找出错题', tip:'先把错题圈出来或打叉', hint:'老师已批改，或你已经把错题圈出来、打了叉的试卷。模型只找带标记的题。' } };
 function setEMode(m){
@@ -1184,7 +1185,7 @@ async function detect(manual){
             correctAnswer: w.correctAnswer || '', reason: w.reason || '', verdict: v, mark: '', sel: v !== 'right', crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
         }
       } else if (picking) {
-        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: !!w.mark, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
+        for (const w of (j.items || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '', listed: true });
       } else {
         for (const w of (j.wrong || [])) found.push({ id: uid(), page: i, no: String(w.no ?? '').replace(/^\s*第\s*|题目|\s*题\s*$/g, '').trim(), question: w.question || '', studentAnswer: w.studentAnswer || '', mark: w.mark || '', sel: true, crop: autoCrop(i, w.figBox ?? w.figbox ?? w.box ?? w.bbox), status: '' });
       }
@@ -1203,7 +1204,7 @@ async function detect(manual){
       const c = k => found.filter(f => f.verdict === k).length;
       setEStatus(found.length ? `批改完成：共 ${found.length} 题，判对 ${c('right')}，判错 ${c('wrong')}，拿不准 ${c('unsure')}。请核对判错和拿不准的题。` : '没认出题目，换一张更清楚的照片试试。', !found.length);
     } else if (picking) {
-      setEStatus(found.length ? `识别出 ${found.length} 道题，勾选做错的，再点下面的按钮加入错题集。${found.some(f => f.sel) ? '有批改标记的已经自动勾上。' : ''}` : '没认出题目，换一张更清楚的照片试试，或者在右边手动添加。', !found.length);
+      setEStatus(found.length ? `识别出 ${found.length} 道题，已经全部勾上，把做对的取消勾选，再点下面的按钮加入错题集。` : '没认出题目，换一张更清楚的照片试试，或者在右边手动添加。', !found.length);
     } else {
       setEStatus(found.length ? `找到 ${found.length} 道做错的题。核对一下题目文字，不需要的取消勾选。` : '没有找到做错的标记。可以手动添加，或者把错题圈得更明显些再拍。');
     }
@@ -1265,8 +1266,8 @@ function renderExam(){
       <h3>拍照改错</h3>
       <ol>
         <li><b>拍照</b>一道题、一整页试卷都可以，可以多张一起上传。</li>
-        <li><b>识别题目</b>模型把照片里的每道题都认出来，有批改标记的自动勾上。</li>
-        <li><b>勾选错题</b>做错的题打勾，题目文字可以改，有图形的可以框选配图。</li>
+        <li><b>识别题目</b>模型把照片里的每道题都认出来，默认全部勾上。</li>
+        <li><b>去掉做对的</b>做对的题取消勾选，题目文字可以改，有图形的可以框选配图。</li>
         <li><b>加入错题集</b>勾选的题逐道分析错因、母题和解法，并各出 2 道巩固题。</li>
       </ol>
       <p class="hint">没批改过的试卷，可以在上面换成「帮我批改」，让模型先判对错。</p></div>` : grading ? `<div class="howto">
@@ -1296,7 +1297,7 @@ function renderExam(){
   const c = k => exam.found.filter(f => f.verdict === k).length;
   const listed = exam.found.some(f => f.listed);
   const banner = exam.batchDone ? `<div class="edone"><span>✓ 这一批的 ${done} 道错题都加入错题集了。下面可以点「查看分析」。</span><span class="row"><button class="btn sm primary" data-act="next">清空，扫下一张</button><button class="btn sm" data-act="gobook">去错题集</button></span></div>` : '';
-  el.innerHTML = banner + `<div class="ehead"><b>${hasV ? `共 ${exam.found.length} 题：<span class="tok">对 ${c('right')}</span> · <span class="terr">错 ${c('wrong')}</span> · <span class="tun">拿不准 ${c('unsure')}</span>` : listed ? `识别到 ${exam.found.length} 道题，勾选做错的` : `识别到 ${exam.found.length} 道错题`}</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
+  el.innerHTML = banner + `<div class="ehead"><b>${hasV ? `共 ${exam.found.length} 题：<span class="tok">对 ${c('right')}</span> · <span class="terr">错 ${c('wrong')}</span> · <span class="tun">拿不准 ${c('unsure')}</span>` : listed ? `识别到 ${exam.found.length} 道题，默认全选，做对的取消勾选` : `识别到 ${exam.found.length} 道错题`}</b><span class="hint" style="margin:0">已加入 ${done} 道</span></div>` +
     main.map(ecardHTML).join('') +
     (rights.length ? `<details class="eright" ${exam.rightOpen ? 'open' : ''}><summary>判对的 ${rights.length} 道（点开核对，判错了就勾上）</summary>${rights.map(ecardHTML).join('')}</details>` : '') +
     eadd + `
