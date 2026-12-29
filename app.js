@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229d';
+const APP_VER = '20261229e';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -648,7 +648,7 @@ function renderBook(){
   $('#count').textContent = state.items.length;
   const items = state.items;
   const todo = items.filter(i => !i.mastered).length;
-  const typeCount = {}; items.forEach(i => typeCount[i.errorType] = (typeCount[i.errorType]||0) + 1);
+  const typeCount = {}; items.forEach(i => { if (i.errorType) typeCount[i.errorType] = (typeCount[i.errorType]||0) + 1; });
   const top = Object.entries(typeCount).sort((a,b) => b[1]-a[1])[0];
   const topics = [...new Set(items.map(i => i.topic).filter(Boolean))];
   $('#stats').innerHTML = `
@@ -676,6 +676,7 @@ function renderBook(){
       ${i.mastered ? `<span class="hint" style="margin-right:6px">${reviewNote(i)}</span>` : ''}
       ${(i.checks || []).length ? `<span class="hint" style="margin-right:6px">最近练习 ${fmtDate(i.checks.at(-1).at)}：对 ${i.checks.at(-1).right}/${i.checks.at(-1).total}</span>` : ''}
       <button class="btn sm ${i.mastered ? '' : 'blue'}" data-act="toggle" data-id="${i.id}">${i.mastered ? '改回未掌握' : '标记已掌握'}</button>
+      <select class="msubj" data-id="${i.id}" title="录错科目了？移到其他科目" aria-label="移到其他科目"><option value="">移到…</option>${SUBJECTS.filter(x => x !== curSubj).map(x => `<option value="${x}">${x}</option>`).join('')}</select>
       <button class="btn sm" data-act="regen" data-id="${i.id}" ${state.busy.has(i.id) ? 'disabled' : ''}>${state.busy.has(i.id) ? '出题中…' : '换 2 道巩固题'}</button>
       ${state.confirmDel === i.id
         ? `<span class="confirm">确定删除这道错题？<button class="btn sm primary" data-act="del" data-id="${i.id}">删除</button><button class="btn sm" data-act="nodel">保留</button></span>`
@@ -693,6 +694,12 @@ function renderBook(){
   typeset(list);
 }
 $('#filters').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; state.filter[b.dataset.f] = b.dataset.v; renderBook(); });
+$('#list').addEventListener('change', async e => {
+  const sel = e.target.closest('select.msubj'); if (!sel || !sel.value) return;
+  const id = sel.dataset.id, to = sel.value, it = state.items.find(i => i.id === id);
+  state.open.delete(id); await store.update(id, { subject: to });
+  alertBar(`「${it ? it.title : '这道题'}」已移到${to}。巩固题是按原来的科目出的，可以到${to}里点「换 2 道巩固题」重新出。`);
+});
 $('#list').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const id = b.dataset.id, it = state.items.find(i => i.id === id), act = b.dataset.act;
