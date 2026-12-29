@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229o';
+const APP_VER = '20261229q';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -206,7 +206,7 @@ function sheetHTML(a, o = {}){
   if (a.practice == null) prac = `<div class="pwait"><span class="pen sm"></span>正在出 2 道同类题，可以先看错因和解法…</div>`;
   else if (!a.practice.length) prac = `<p class="status err">${esc(a.practiceErr || '还没有巩固题')}</p>${key === 'cur' ? '<button class="btn sm" data-act="retryprac">重新出题</button>' : ''}`;
   else prac = `<div class="prac">${a.practice.map((p,i) => `
-    <div class="pq"><div class="t">巩固 ${i+1}${i ? ' · 提高' : ' · 同难度'}</div><div>${tx(p.question)}</div>${figSVG(p.figure)}
+    <div class="pq"><div class="t">巩固 ${i+1}${p.level ? ' · ' + esc(p.level) : i ? ' · 提高' : ' · 同难度'}${p.lastOk === false ? ' · 上次做错' : ''}</div><div>${tx(p.question)}</div>${figSVG(p.figure)}
       <details><summary>看答案与解析</summary><div class="sol"><p>答案：<span class="ans">${tx(p.answer)}</span></p><p>${tx(p.solution)}</p></div></details></div>`).join('')}</div>`;
   const m = a.motherProblem || {};
   const status = o.item ? statusChip(o.item) : '';
@@ -641,6 +641,23 @@ ${FIG_SPEC}`;
   return arr.slice(0,2);
 }
 
+/* 巩固题做错了：保留原题，再针对做错的题加 1 道新题 */
+async function addPractice(item, wrongQs){
+  const prompt = `学生做下面这道错题的巩固题时又做错了。请再出 1 道新的同类巩固题，考查同一个知识点，难度和做错的那道相当，换个数字或情境，帮学生再练一次。自己验算，保证答案正确。
+年级：${item.grade || $('#grade').value}
+${gradeRule(item.grade || $('#grade').value)}
+原题：${item.question}
+母题：${item.motherProblem?.name}——${item.motherProblem?.method}
+又做错的巩固题：${wrongQs.map(p => p.question + '（答案：' + p.answer + '）').join(' | ')}
+已有巩固题（不要重复）：${(item.practice || []).map(p => p.question).join(' | ')}
+只输出 JSON 数组，不要其他文字：[{"question":"","answer":"","solution":"","figure":null}]。数学式用 $ 包裹的 LaTeX，JSON 中反斜杠写成两个。
+需要看图才能做的题（几何、坐标系、函数图像、数轴、统计图）必须给 figure；不要出必须看插图才能做的题；不需要图的题 figure 写 null。
+${FIG_SPEC}`;
+  const arr = parseJSON(await callLLM(prompt, null));
+  if (!Array.isArray(arr) || !arr[0] || !arr[0].question) throw new Error('没有生成新题');
+  return { ...arr[0], level: '再练', addedAt: Date.now() };
+}
+
 /* ---------- 复习提醒：掌握后 1 周、1 个月各复习一次 ---------- */
 const REVIEW_DAYS = [7, 30];
 const masteredPatch = () => ({ mastered: true, masteredAt: Date.now(), reviewStage: 0 });
@@ -910,19 +927,38 @@ $('#preview').addEventListener('click', async e => {
   const ta = e.target.closest('[data-detall]');
   if (ta) { const ds = [...document.querySelectorAll('#preview details.ansdet')], open = !ds.every(d => d.open); ds.forEach(d => d.open = open); ta.textContent = open ? '全部收起解析' : '全部展开解析'; return; }
   if (!e.target.closest('[data-mksave]')) return;
-  const items = printItems(); let ok = 0, bad = 0, part = 0;
+  const items = printItems(); let ok = 0, bad = 0, part = 0; const renew = [];
   for (const it of items) {
     const keys = [it.id + ':r', ...(it.practice || []).map((_, j) => it.id + ':p' + j)];
     const got = keys.filter(k => marks.has(k)); if (!got.length) continue;
     const right = got.filter(k => marks.get(k)).length, all = got.length === keys.length && right === keys.length;
-    const patch = { checks: [...(it.checks || []), { at: Date.now(), right, total: got.length }].slice(-20) };
+    const patch = { checks: [...(it.checks || []), { at: Date.now(), right, total: got.length }].slice(-20),
+      practice: (it.practice || []).map((p, j) => marks.has(it.id + ':p' + j) ? { ...p, lastOk: marks.get(it.id + ':p' + j) } : p) };
     if (all) { if (!it.mastered) Object.assign(patch, masteredPatch()); else if (isDue(it)) Object.assign(patch, { masteredAt: Date.now(), reviewStage: (it.reviewStage || 0) + 1 }); ok++; }
     else if (right < got.length) { Object.assign(patch, { mastered: false, reviewStage: 0 }); bad++; } else part++;
+    if (got.some(k => k.includes(':p') && marks.get(k) === false)) renew.push(it.id);
     await store.update(it.id, patch);
   }
   marks.clear(); await renderPrint();
-  const m = $('#preview .mkmsg');
-  if (m) m.textContent = ok + bad + part ? ` 已保存：${ok} 道全对，标为已掌握${bad ? `；${bad} 道还有错，留在未掌握` : ''}${part ? `；${part} 道没批完，先不改` : ''}。` : ' 还没有点任何对错。';
+  const msg = ok + bad + part ? ` 已保存：${ok} 道全对，标为已掌握${bad ? `；${bad} 道还有错，留在未掌握` : ''}${part ? `；${part} 道没批完，先不改` : ''}。` : ' 还没有点任何对错。';
+  const say = t => { const m = $('#preview .mkmsg'); if (m) m.textContent = t; };
+  say(msg);
+  if (renew.length) {
+    let n = 0, fail = 0;
+    for (const id of renew) {
+      n++; say(msg + ` 巩固题做错了，正在加一道新的巩固题（${n}/${renew.length}）…`);
+      const it = state.items.find(i => i.id === id); if (!it) continue;
+      try {
+        const wrongQs = (it.practice || []).filter(p => p.lastOk === false);
+        const np = await addPractice(it, wrongQs.length ? wrongQs : it.practice || []);
+        let pr = [...(it.practice || []), np];
+        while (pr.length > 5) { const k = pr.findIndex(p => p.lastOk === true); if (k < 0) break; pr.splice(k, 1); }   // 太多时先去掉已经做对的
+        await store.update(id, { practice: pr });
+      } catch { fail++; }
+    }
+    await renderPrint();
+    say(msg + (fail ? ` 有 ${fail} 道加题失败，可以到错题集里点「换 2 道巩固题」。` : ` 做错的巩固题都保留，另外给 ${renew.length} 道错题各加了 1 道新巩固题，下次打印会一起出现。`));
+  }
 });
 const popts = () => ({ clean: $('#optClean').checked, photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
@@ -941,9 +977,14 @@ function renderPrint(){
   }
   if (!state.printSel) state.printSel = new Set(state.items.filter(i => !i.mastered || isDue(i)).map(i => i.id));
   { const nd = state.items.filter(isDue).length, b = $('#selDue'); b.hidden = !nd; b.textContent = `该复习的 ${nd} 道`; }
-  for (const id of [...state.printSel]) if (!state.items.some(i => i.id === id)) state.printSel.delete(id);
-  $('#plist').innerHTML = state.items.length ? state.items.map(i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`).join('')
-    : '<p class="hint">错题集里还没有题目。</p>';
+  const doneR = i => i.mastered && (i.reviewStage || 0) >= REVIEW_DAYS.length;
+  const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
+  for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
+  const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`;
+  $('#plist').innerHTML = (act.length ? act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
+    + (wait.length ? `<details class="pwait"><summary>已掌握、还没到复习时间（${wait.length} 道）</summary>${wait.map(row).join('')}</details>` : '')
+    + (nDone ? `<p class="hint" style="margin:6px 0 0">${nDone} 道题两次复习都做对了，已从这里移走（错题集里还能看到）。</p>` : '')
+    + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
   $('#doPrint').disabled = !state.printSel.size;
   $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
@@ -959,7 +1000,7 @@ $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if
 $('#optClean').checked = lsGet('cuoti-clean') !== '0';
 $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
-$('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.map(i => i.id)); renderPrint(); });
+$('#selAll').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !(i.mastered && (i.reviewStage || 0) >= REVIEW_DAYS.length)).map(i => i.id)); renderPrint(); });
 $('#selNone').addEventListener('click', () => { state.printSel = new Set(); renderPrint(); });
 $('#selTodo').addEventListener('click', () => { state.printSel = new Set(state.items.filter(i => !i.mastered || isDue(i)).map(i => i.id)); renderPrint(); });
 $('#selDue').addEventListener('click', () => { state.printSel = new Set(state.items.filter(isDue).map(i => i.id)); renderPrint(); });
