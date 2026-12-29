@@ -326,6 +326,7 @@ dialog{overflow:auto}
 .iconbtn.gear.warn{color:var(--red);border-color:var(--red)}
 
 .scanrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.scanrow .scanbtn:nth-child(3){grid-column:1/-1;padding:9px 8px;font-size:15px}
 .scanbtn{position:relative;padding:12px 8px;font-size:16px}
 .scanbtn input{position:absolute;opacity:0;width:1px;height:1px}
 #edrop{display:grid}
@@ -426,9 +427,10 @@ dialog{overflow:auto}
         <div class="scanrow">
           <label class="btn primary scanbtn"><input type="file" id="ecam" accept="image/*" capture="environment">📷 拍照扫描</label>
           <label class="btn scanbtn"><input type="file" id="efile" accept="image/*" multiple>🖼️ 相册选图</label>
+          <label class="btn scanbtn"><input type="file" id="edoc" accept="application/pdf,.pdf,image/*" multiple>📄 微信文件 / PDF</label>
         </div>
         <label class="drop" id="edrop" style="min-height:90px">
-          <div><b>也可以把图片拖到这里、或粘贴截图</b><span id="edropTip">尽量拍正、光线均匀</span></div>
+          <div><b>也可以把图片、PDF 拖到这里，或粘贴截图</b><span id="edropTip">尽量拍正、光线均匀</span></div>
         </label>
         <label class="chk"><input type="checkbox" id="eauto" checked> 拍完自动识别，不用再点按钮</label>
         <div class="epages" id="epages"></div>
@@ -582,6 +584,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261229b"></script>
+<script src="app.js?v=20261229c"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229b';
+const APP_VER = '20261229c';
 (async () => {
   try {
     const t = await (await fetch('index.html?_=' + Date.now(), { cache: 'no-store' })).text();
@@ -270,7 +270,7 @@ const drop = $('#drop');
 drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); takeFile(e.dataTransfer.files[0]); });
-document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/')); if (f) { setView('exam'); addExamFiles([f]); } });
+document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/') || f.type === 'application/pdf'); if (f) { setView('exam'); addExamFiles([f]); } });
 $('#clear').addEventListener('click', () => {
   state.img = null; $('#file').value = ''; $('#note').value = ''; $('#qtext').value = '';
   $('#dropInner').innerHTML = '<b>拍照或选择图片</b>支持拖入、粘贴截图<br>一次一道题效果最好'; setStatus(''); renderQPrev();
@@ -976,10 +976,33 @@ const exam = { pages: [], found: [], detecting: false, running: false, ctrl: nul
 const pageLabel = n => exam.pages.length > 1 ? `第${n+1}页 ` : '';
 function setEStatus(msg, err){ const s = $('#estatus'); s.textContent = msg || ''; s.classList.toggle('err', !!err); }
 function clearExam(){ if (exam.detecting || exam.running) return; exam.pages = []; exam.found = []; exam.batchDone = false; setEStatus(''); renderExamPages(); renderExam(); }
+/* PDF：每一页转成图片，当作一页试卷 */
+async function addPdf(f){
+  try {
+    setEStatus('正在打开 PDF…');
+    if (!window.pdfjsLib) await loadScript('pdfjs.js?v=3');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdfjs-worker.js?v=3';
+    const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
+    const n = Math.min(pdf.numPages, 30);
+    for (let i = 1; i <= n; i++) {
+      setEStatus(`正在读取 PDF 第 ${i}/${n} 页…`);
+      const page = await pdf.getPage(i), v0 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(3, 1800 / Math.max(v0.width, v0.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      const img = await loadURL(c.toDataURL('image/jpeg', .9));
+      exam.pages.push({ img, thumb: scale(img, 300).toDataURL('image/jpeg', .7) });
+      renderExamPages();
+    }
+    setEStatus(pdf.numPages > n ? `PDF 有 ${pdf.numPages} 页，先导入了前 ${n} 页。` : `已导入 PDF 共 ${n} 页。`);
+  } catch (e) { setEStatus('PDF 打不开：' + (e && e.message || e) + '。可以在微信里打开后截图再导入', true); }
+}
 async function addExamFiles(files){
   if (exam.batchDone && !exam.detecting && !exam.running) clearExam();   // 上一批已经全部加入错题集，新拍的照片从头开始
   for (const f of files) {
-    if (!f.type.startsWith('image/')) continue;
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')) { await addPdf(f); continue; }
+    if (!f.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|gif|bmp)$/i.test(f.name || '')) { setEStatus(`「${f.name}」不是图片或 PDF。Word 文件请先在微信里打开，截图或另存为 PDF 再导入`, true); continue; }
     try {
       const img = await loadImg(f);
       exam.pages.push({ img, thumb: scale(img, 300).toDataURL('image/jpeg', .7) });
@@ -996,6 +1019,7 @@ function renderExamPages(){
   $('#eclear').hidden = !(exam.pages.length || exam.found.length) || exam.detecting || exam.running;
 }
 $('#efile').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
+$('#edoc').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
 $('#ecam').addEventListener('change', e => { addExamFiles([...e.target.files]); e.target.value = ''; });
 $('#eclear').addEventListener('click', clearExam);
 { const a = lsGet('cuoti-eauto'); if (a !== null) $('#eauto').checked = a === '1'; $('#eauto').addEventListener('change', e => lsSet('cuoti-eauto', e.target.checked ? '1' : '0')); }
