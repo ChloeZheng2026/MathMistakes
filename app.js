@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261230d';
+const APP_VER = '20261230f';
 document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; });
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; }, 0);
 (async () => {
@@ -1021,6 +1021,7 @@ function renderPlist(){
     + (wait.length ? `<details class="pwait"><summary>已掌握 ${wait.length} 道（没到复习时间）</summary>${wait.map(row).join('')}</details>` : '')
     + (nDone ? `<p class="hint" style="margin:6px 0 0">复习完的 ${nDone} 道已移走</p>` : '')
     + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
+  { const n = state.printSel ? state.printSel.size : 0, el = $('#pselSum'); if (el) el.innerHTML = `已选 <b>${n}</b> 道错题<small>点开修改</small>`; }
 }
 const popts = () => ({ clean: $('#optClean').checked, photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
@@ -1567,24 +1568,28 @@ function openCrop(f){
   cropTarget = f; cropRect = null;
   const img = exam.pages[f.page].img;
   const maxW = Math.min(window.innerWidth - 48, 900), maxH = window.innerHeight - 190;
-  cropScale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1);
+  // 按屏幕的像素密度画，手机上才清楚
+  const fit = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1), dpr = Math.min(3, window.devicePixelRatio || 1);
+  cropScale = Math.min(fit * dpr, 1);
   ccv.width = Math.round(img.naturalWidth * cropScale); ccv.height = Math.round(img.naturalHeight * cropScale);
+  ccv.style.width = Math.round(img.naturalWidth * fit) + 'px'; ccv.style.height = 'auto';
   $('#cropTitle').textContent = `框选${pageLabel(f.page)}第 ${f.no} 题`;
   drawCrop(); $('#cropOk').disabled = true; cropBtns();
   cropDlg.showModal ? cropDlg.showModal() : cropDlg.setAttribute('open', '');
 }
 function drawCrop(){
-  const g = ccv.getContext('2d'), img = exam.pages[cropTarget.page].img;
+  const g = ccv.getContext('2d'), img = exam.pages[cropTarget.page].img, px = ccv.width / (ccv.getBoundingClientRect().width || ccv.width);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0, ccv.width, ccv.height);
   const bs = [...(cropTarget.pageMode ? cropBoxes : []), cropRect].filter(Boolean);
   if (!bs.length) return;
   g.fillStyle = 'rgba(10,14,25,.45)'; g.beginPath(); g.rect(0, 0, ccv.width, ccv.height);
   bs.forEach(b => g.rect(b.x, b.y, b.w, b.h)); g.fill('evenodd');
   bs.forEach((b, k) => {
-    g.strokeStyle = '#C8372D'; g.lineWidth = 2; g.strokeRect(b.x, b.y, b.w, b.h);
-    const hs = Math.max(8, ctol() * .55); g.fillStyle = '#fff';
+    g.strokeStyle = '#C8372D'; g.lineWidth = 2 * px; g.strokeRect(b.x, b.y, b.w, b.h);
+    const hs = 12 * px; g.fillStyle = '#fff';
     [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].forEach(([cx, cy]) => { g.fillRect(cx - hs / 2, cy - hs / 2, hs, hs); g.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs); });
-    if (cropTarget.pageMode) { g.fillStyle = '#C8372D'; g.fillRect(b.x, b.y, 22, 20); g.fillStyle = '#fff'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(k + 1), b.x + 11, b.y + 10); }
+    if (cropTarget.pageMode) { g.fillStyle = '#C8372D'; g.fillRect(b.x, b.y, 22 * px, 20 * px); g.fillStyle = '#fff'; g.font = `bold ${13 * px}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(k + 1), b.x + 11 * px, b.y + 10 * px); }
   });
 }
 const cpos = e => { const r = ccv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ccv.width / r.width, y: (e.clientY - r.top) * ccv.height / r.height }; };

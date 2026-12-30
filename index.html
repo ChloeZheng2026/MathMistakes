@@ -88,6 +88,8 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.due{background:#e8f0fe;color:#1a56db}
 .chip.dup{background:#fff4e5;color:#b45309;border:1px solid #f5c98a}
 .pwait{margin-top:6px}
+.psel>summary{cursor:pointer;font-size:14px;padding:6px 0;color:var(--ink)}
+.psel>summary small{color:var(--muted);font-size:12px;margin-left:6px}
 .pdoc .ansrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 10px;margin:6px 0 2px;padding:6px 8px;background:#f6f8fc;border-radius:6px}
 .pdoc .ansrow .mk{margin-left:0}
 .pdoc .ansrow details{flex:1;min-width:200px}
@@ -493,14 +495,15 @@ dialog{overflow:auto}
         <div class="seg" id="psrc"><button data-src="items" aria-pressed="true">错题集</button><button data-src="drill" aria-pressed="false">专项巩固卷</button></div>
         <div id="pDrillInfo" class="mt" hidden></div>
         <div id="pSelBox">
-        <span class="lbl">选题</span>
-        <div class="row">
+        <details class="psel" id="pselDet"><summary id="pselSum">选题</summary>
+        <div class="row" style="margin-top:6px">
           <button class="btn sm" id="selTodo">只选未掌握</button>
           <button class="btn sm" id="selDue" hidden>该复习</button>
           <button class="btn sm" id="selAll">全选</button>
           <button class="btn sm" id="selNone">清空</button>
         </div>
         <div class="plist" id="plist"></div>
+        </details>
         <div id="pfigBox" class="mt" hidden></div>
         </div>
         <div class="row mt">
@@ -612,6 +615,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261230d"></script>
+<script src="app.js?v=20261230f"></script>
 </body>
 </html>
