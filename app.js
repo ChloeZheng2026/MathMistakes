@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261229x';
+const APP_VER = '20261230a';
 document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; });
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; }, 0);
 (async () => {
@@ -329,7 +329,7 @@ async function callLLM(prompt, imageDataUrl, opt = {}){
   }
   if (!r.ok) {
     const t = await r.text().catch(() => ''); let m = '';
-    try { const j = JSON.parse(t); m = j.error?.message || j.message || ''; } catch {}
+    try { const j = JSON.parse(t); m = [j.error?.code || j.code || '', j.error?.message || j.message || ''].filter(Boolean).join(': '); } catch {}
     if (r.status === 400 && body.thinking && /thinking/i.test(m + t)) return callLLM(prompt, imageDataUrl, { ...opt, noThink: true });
     if (r.status === 400 && body.stream_options && /stream_options|include_usage/i.test(m + t)) return callLLM(prompt, imageDataUrl, { ...opt, noUsageOpt: true });
     throw { code:'http', status: r.status, message: m || t.slice(0, 200) };
@@ -420,12 +420,12 @@ function errText(err){
   if (c === 'network') return '连不上接口（' + (err.message || '网络错误') + '）。请检查网络和“设置”里的接口地址；如果地址正确，可能是该接口不允许网页直接调用。';
   if (c === 'http') {
     const m = String(err.message || '');
-    if (/SetLimitExceeded|FreeTokens|free\s*(tier|token|quota)|安心体验|推理限额|免费额度/i.test(m)) return '这个模型的免费额度用完了，已经自动停止（开着“安心体验模式”，不会扣钱）。想继续用：在火山方舟控制台「开通管理」里关掉这个模型的安心体验模式，按量付费；或者在“设置”里换一个还有免费额度的模型。';
+    if (/SetLimitExceeded|FreeTokens|free\s*(tier|token|quota)|安心体验|推理限额|免费额度|inference limit|Safe Experience|paused/i.test(m)) return '这个模型的免费额度用完了，已经自动停止（开着“安心体验模式”，不会扣钱）。想继续用：在火山方舟控制台「开通管理」里关掉这个模型的安心体验模式，按量付费；或者在“设置”里换一个还有免费额度的模型。';
     if (/Overdue|欠费|余额不足|insufficient.*(balance|fund)|AccountOverdue/i.test(m)) return '火山引擎账户欠费或余额不足，先到火山引擎控制台充值，再回来重试。';
     if (/quota|QuotaExceeded|额度/i.test(m)) return '额度不足：' + m + '。到火山方舟控制台看一下这个模型的额度和账户余额。';
     if (err.status === 401) return 'API Key 无效或已过期（401），请在“设置”里重新填写。';
     if (err.status === 404) return '找不到这个模型（404），请检查“设置”里的模型名称，并确认已在方舟控制台开通。';
-    if (err.status === 429) return '请求太频繁或额度不足（429），请稍后再试。';
+    if (err.status === 429) return '请求太频繁或额度不足（429）。' + (m ? '接口原话：' + m.slice(0, 160) : '请稍后再试。');
     return `接口报错 ${err.status}：${err.message}`;
   }
   return '出错了：' + (err?.message || c || err);
