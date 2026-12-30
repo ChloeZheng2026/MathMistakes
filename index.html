@@ -88,6 +88,10 @@ label.drop input{position:absolute;opacity:0;width:1px;height:1px}
 .chip.due{background:#e8f0fe;color:#1a56db}
 .chip.dup{background:#fff4e5;color:#b45309;border:1px solid #f5c98a}
 .pwait{margin-top:6px}
+.pdoc .ansrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 10px;margin:6px 0 2px;padding:6px 8px;background:#f6f8fc;border-radius:6px}
+.pdoc .ansrow .mk{margin-left:0}
+.pdoc .ansrow details{flex:1;min-width:200px}
+@media print{.noprint{display:none!important}}
 .popts>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:6px 0}
 .popts .opts{margin-top:4px}
 .epage .pcrop{display:block;margin:4px auto 0;padding:3px 8px;font-size:12px}
@@ -500,7 +504,7 @@ dialog{overflow:auto}
         <div id="pfigBox" class="mt" hidden></div>
         </div>
         <div class="row mt">
-          <button class="btn blue" id="doPrint">打印练习卷</button>
+          <button class="btn blue" id="doPrint">打印</button>
           <button class="btn" id="doPdf">导出 PDF</button>
         </div>
         <details class="popts mt"><summary>打印选项</summary>
@@ -508,13 +512,14 @@ dialog{overflow:auto}
           <label><input type="checkbox" id="optSpace"> 每题留作答空间</label>
           <label><input type="checkbox" id="optClean" checked> 照片做扫描处理（变白、去红蓝笔）</label>
           <label id="optPhotoRow"><input type="checkbox" id="optPhoto"> 附原题照片</label>
-          <label><input type="checkbox" id="optDetail" checked> 答案卷附解析</label>
+          <label><input type="checkbox" id="optDetail" checked> 答案里附解析（只在网页上看）</label>
+          <label><input type="checkbox" id="optRevAll"> 复习时巩固题全部重做（不勾：只做原题和以前做错过的巩固题）</label>
         </div></details>
         <details class="popts"><summary>怎么用</summary>
-        <p class="hint">先打印练习卷给孩子做，做完切到「答案卷」对答案。在答案卷上逐题点「对」「错」再保存：全对的自动变成已掌握，巩固题做错的会再加一道新题。已掌握的题 1 周、1 个月后会回到这里提醒复习。</p></details>
+        <p class="hint">打印给孩子做（打印出来没有答案）。做完后在网页上点每题下面的「看答案」对一下，再点「对」「错」：全对的自动变成已掌握，巩固题做错的会再加一道新题。已掌握的题 1 周、1 个月后会回到这里提醒复习，复习时只做原题和以前做错过的巩固题。</p></details>
       </div>
       <div style="min-width:0">
-        <div class="ptabs" role="tablist">
+        <div class="ptabs" role="tablist" hidden>
           <button role="tab" data-paper="q" aria-selected="true">练习卷<small>只有题目</small></button>
           <button role="tab" data-paper="a" aria-selected="false">答案卷<small>做完再看</small></button>
         </div>
@@ -538,7 +543,7 @@ dialog{overflow:auto}
 
 <dialog id="cropDlg">
   <div class="dlg">
-    <div class="dlg-head"><h2 id="cropTitle">框选题目</h2><button class="btn sm" id="cropAll" type="button" hidden>用整张</button><button class="btn primary sm" id="cropOk" type="button" disabled>用这块</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
+    <div class="dlg-head"><h2 id="cropTitle">框选题目</h2><button class="btn sm ghost" id="cropUndo" type="button" hidden>撤销一框</button><button class="btn sm" id="cropAll" type="button" hidden>用整张</button><button class="btn primary sm" id="cropOk" type="button" disabled>用这块</button><button class="dlg-x" type="button" aria-label="关闭" data-close>×</button></div>
     <p class="hint" id="cropHint" style="margin:0 0 8px">在图上按住拖动，框住这道题（含图形）。</p>
     <div style="overflow:auto;max-height:calc(100vh - 200px)"><canvas id="cropCanvas" style="touch-action:none;cursor:crosshair;display:block;max-width:100%"></canvas></div>
   </div>
@@ -607,6 +612,6 @@ dialog{overflow:auto}
   </form>
 </dialog>
 
-<script src="app.js?v=20261230a"></script>
+<script src="app.js?v=20261230d"></script>
 </body>
 </html>

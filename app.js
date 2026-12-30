@@ -1,5 +1,5 @@
 /* 版本检查：网页缓存了旧文件时自动换成新版 */
-const APP_VER = '20261230a';
+const APP_VER = '20261230d';
 document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; });
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = '当前版本 ' + APP_VER; }, 0);
 (async () => {
@@ -188,7 +188,7 @@ function setView(v){
   state.view = v;
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.view === v));
   for (const x of VIEWS) $('#v-' + x).hidden = x !== v; $('#v-analyze').hidden = true;
-  if (v === 'print') renderPrint();
+  if (v === 'print') { state.sheetStart = Date.now(); renderPrint(); }
   if (v === 'book') renderBook();
   if (v === 'exam') { renderExam(); renderExamPages(); }
   if (v === 'weak') renderWeak();
@@ -768,7 +768,7 @@ function drillQ(d, o){
   let n = 0;
   drillGroups(d).forEach((g, gi) => {
     h += `<h3 class="part">${CN[gi] || gi+1}、${esc(g.kp)}</h3>`;
-    g.qs.forEach(q => { n++; h += `<div class="pi q"><div class="qn">${n}.</div><div class="qb"><p>${tx(q.question)}${q.level ? `<span class="from">（${esc(q.level)}）</span>` : ''}</p>${figSVG(q.figure)}${o.space ? '<div class="lines"></div>' : ''}</div></div>`; });
+    g.qs.forEach(q => { n++; h += `<div class="pi q"><div class="qn">${n}.</div><div class="qb"><p>${tx(q.question)}${q.level ? `<span class="from">（${esc(q.level)}）</span>` : ''}</p>${figSVG(q.figure)}${o.space ? '<div class="lines"></div>' : ''}<details class="ansdet noprint"><summary>看答案</summary><p class="ansline">答案：<strong>${tx(q.answer)}</strong></p>${o.detail && q.solution ? `<p class="sol">${tx(q.solution)}</p>` : ''}</details></div></div>`; });
   });
   return h;
 }
@@ -781,24 +781,55 @@ function drillA(d, o){
   });
   return h;
 }
-function headHTML(title, items, isAns){
-  return `<h1>${title}</h1><div class="pinfo">${fmtDate(Date.now())}　·　错题 ${items.length} 道 + 巩固 ${items.reduce((n,a) => n + (a.practice||[]).length, 0)} 道${isAns ? '　·　校对用' : '　·　姓名 ________　用时 ______　得分 ______'}</div>`;
+/* 哪些部分还要练：做对了的原题、巩固题不再打印（复习时全部重新打印） */
+if (!state.sheetStart) state.sheetStart = Date.now();
+const okR = it => it.rOk ?? (it.mastered ? true : undefined);
+const okP = (it, p) => p.lastOk ?? (it.mastered ? true : undefined);
+const showR = it => isDue(it) || okR(it) !== true || (it.rOkAt || 0) > state.sheetStart || (it.rvAt || 0) > state.sheetStart;
+const revFull = () => { const e = document.getElementById('optRevAll'); return !!(e && e.checked); };
+/* 复习时：原题一定做；巩固题只做以前做错过的（可在打印选项里改成全部重做） */
+const revP = (it, p) => revFull() || !!p.everWrong || p.lastOk === false;
+const showP = (it, p) => (isDue(it) ? revP(it, p) : okP(it, p) !== true) || (p.okAt || 0) > state.sheetStart || (it.rvAt || 0) > state.sheetStart;
+const leftN = it => (okR(it) !== true ? 1 : 0) + (it.practice || []).filter(p => okP(it, p) !== true).length;
+function sheetParts(items){
+  const orig = [], prac = [];
+  items.forEach(a => { if (showR(a)) orig.push(a); });
+  items.forEach(a => (a.practice || []).forEach((p, j) => { if (showP(a, p)) prac.push({ a, p, j, from: orig.indexOf(a) + 1 }); }));
+  return { orig, prac };
+}
+function headHTML(title, parts, isAns){
+  return `<h1>${title}</h1><div class="pinfo">${fmtDate(Date.now())}　·　错题 ${parts.orig.length} 道 + 巩固 ${parts.prac.length} 道${isAns ? '　·　校对用' : '　·　姓名 ________　用时 ______　得分 ______'}</div>`;
 }
 function tagsHTML(a){ return a.topic ? `<span class="tag">${esc(a.topic)}</span>` : ''; }
+/* 题目下面的答案：网页上默认收起，打印和 PDF 里没有 */
+function ansR(a, o){
+  const m = a.motherProblem || {};
+  return `<div class="ansrow noprint">${mkHTML(a, 'r')}<details class="ansdet"><summary>看答案</summary>
+    <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}${a.errorType ? `<span class="tag e">${esc(a.errorType)}</span>` : ''}</p>
+    ${o.detail ? `<div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
+    <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
+    <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}${figSVG(s.figure)}</li>`).join('')}</ol></div></div>
+    <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div>` : ''}</details></div>`;
+}
+const ansP = (x, o) => `<div class="ansrow noprint">${mkHTML(x.a, 'p' + x.j)}<details class="ansdet"><summary>看答案</summary><p class="ansline">答案：<strong>${tx(x.p.answer)}</strong></p>${o.detail && x.p.solution ? `<p class="sol">${tx(x.p.solution)}</p>` : ''}</details></div>`;
+const MKBAR = `<div class="mkbar noprint"><button type="button" class="btn sm" data-detall style="float:right;margin-left:8px">全部展开答案</button>答案藏在每题下面，打印出来没有答案。孩子做完后点「看答案」对一下，再点「对」「错」，点了就自动保存。做对的题下次不再打印。
+    <br>批完后点 <button type="button" class="btn sm blue" data-mksave>批改完成</button>，做错的巩固题会再加一道新题。<span class="mkmsg"></span></div>`;
 /* 练习卷：只有题目，原题与巩固题分开，不含任何答案 */
 function buildQuestions(items, o){
   if (!items.length) return `<h1>${curSubj}错题练习</h1><div class="pinfo">还没有选中错题。先在“错题集”里保存错题，再回到这里勾选。</div>`;
-  let h = headHTML(curSubj + '错题练习', items, false);
-  h += `<h3 class="part">一、错题重做</h3>`;
-  items.forEach((a, n) => {
-    h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${usePhoto(a) ? '' : figSVG(a.figure)}
-      ${a.image && (o.photo || usePhoto(a)) ? `<img src="${o.clean && a.imageClean ? a.imageClean : a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}</div></div>`;
-  });
-  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach(p => prac.push({ p, from: n+1 })));
-  if (prac.length) {
-    h += `<h3 class="part">二、巩固练习</h3>`;
-    prac.forEach((x, k) => {
-      h += `<div class="pi q"><div class="qn">${k+1}.</div><div class="qb"><p>${tx(x.p.question)}<span class="from">（错题 ${x.from} 同类）</span></p>${figSVG(x.p.figure)}${o.space ? '<div class="lines"></div>' : ''}</div></div>`;
+  const P = sheetParts(items);
+  let h = headHTML(curSubj + '错题练习', P, false) + MKBAR;
+  if (P.orig.length) {
+    h += `<h3 class="part">一、错题重做</h3>`;
+    P.orig.forEach((a, n) => {
+      h += `<div class="pi q"><div class="qn">${n+1}.</div><div class="qb"><p>${tx(qText(a))}</p>${usePhoto(a) ? '' : figSVG(a.figure)}
+        ${a.image && (o.photo || usePhoto(a)) ? `<img src="${o.clean && a.imageClean ? a.imageClean : a.image}" alt="">` : ''}${o.space ? '<div class="box"></div>' : ''}${ansR(a, o)}</div></div>`;
+    });
+  }
+  if (P.prac.length) {
+    h += `<h3 class="part">${P.orig.length ? '二' : '一'}、巩固练习</h3>`;
+    P.prac.forEach((x, k) => {
+      h += `<div class="pi q"><div class="qn">${k+1}.</div><div class="qb"><p>${tx(x.p.question)}${x.from ? `<span class="from">（错题 ${x.from} 同类）</span>` : `<span class="from">（${esc(x.a.title || '')} 同类）</span>`}</p>${figSVG(x.p.figure)}${o.space ? '<div class="lines"></div>' : ''}${ansP(x, o)}</div></div>`;
     });
   }
   return h;
@@ -806,27 +837,29 @@ function buildQuestions(items, o){
 /* 答案卷：做完后对照校对 */
 function buildAnswers(items, o){
   if (!items.length) return `<h1>参考答案</h1><div class="pinfo">还没有选中错题。</div>`;
-  let h = headHTML('参考答案', items, true);
-  h += `<div class="mkbar">${o.detail ? '<button type="button" class="btn sm" data-detall style="float:right;margin-left:8px">全部展开解析</button>' : ''}孩子做完后，照着答案在每题后面点「对」或「错」，再点
-    <button type="button" class="btn sm blue" data-mksave>保存批改</button>。错题本身和它的巩固题全做对，就会自动标为「已掌握」。<span class="mkmsg"></span></div>`;
-  h += `<h3 class="part">一、错题重做</h3>`;
-  items.forEach((a, n) => {
-    const m = a.motherProblem || {};
-    h += `<div class="pi a"><div class="qn">${n+1}.</div><div class="qb">
-      <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}${a.errorType ? `<span class="tag e">${esc(a.errorType)}</span>` : ''}${mkHTML(a.id + ':r')}</p>`;
-    if (o.detail) {
-      h += `<details class="ansdet"><summary>看解析</summary><div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
-      <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
-      <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}${figSVG(s.figure)}</li>`).join('')}</ol></div></div>
-      <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div></details>`;
-    }
-    h += `</div></div>`;
-  });
-  const prac = []; items.forEach((a, n) => (a.practice||[]).forEach((p, j) => prac.push({ ...p, _mk: a.id + ':p' + j })));
-  if (prac.length) {
-    h += `<h3 class="part">二、巩固练习</h3>`;
-    prac.forEach((p, k) => {
-      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(p.answer)}</strong>${mkHTML(p._mk)}</p>${o.detail && p.solution ? `<details class="ansdet"><summary>看解析</summary><p class="sol">${tx(p.solution)}</p></details>` : ''}</div></div>`;
+  const P = sheetParts(items);
+  let h = headHTML('参考答案', P, true);
+  h += `<div class="mkbar">${o.detail ? '<button type="button" class="btn sm" data-detall style="float:right;margin-left:8px">全部展开解析</button>' : ''}照着答案在每题后面点「对」或「错」，点了就自动保存。做对的题下次不再打印；错题和它的巩固题都做对了，就变成「已掌握」。
+    <br>批完后点 <button type="button" class="btn sm blue" data-mksave>批改完成</button>，做错的巩固题会再加一道新题。<span class="mkmsg"></span></div>`;
+  if (P.orig.length) {
+    h += `<h3 class="part">一、错题重做</h3>`;
+    P.orig.forEach((a, n) => {
+      const m = a.motherProblem || {};
+      h += `<div class="pi a"><div class="qn">${n+1}.</div><div class="qb">
+        <p class="ansline">答案：<strong>${tx(a.answer)}</strong>　${tagsHTML(a)}${a.errorType ? `<span class="tag e">${esc(a.errorType)}</span>` : ''}${mkHTML(a, 'r')}</p>`;
+      if (o.detail) {
+        h += `<details class="ansdet"><summary>看解析</summary><div class="blk"><b>当时错因</b><div><p>${a.studentAnswer ? `原作答 <span class="wr">${tx(a.studentAnswer)}</span>；` : ''}${tx(a.errorAnalysis)}</p></div></div>
+        <div class="blk"><b>母题</b><div><p><strong>${esc(m.name)}</strong>：${tx(m.method)}</p></div></div>
+        <div class="blk"><b>解题过程</b><div><ol>${(a.solution||[]).map(s => `<li><strong>${tx(s.step)}</strong>　${tx(s.detail)}${figSVG(s.figure)}</li>`).join('')}</ol></div></div>
+        <div class="blk"><b>归纳</b><div><p>${tx(a.summary)}</p></div></div></details>`;
+      }
+      h += `</div></div>`;
+    });
+  }
+  if (P.prac.length) {
+    h += `<h3 class="part">${P.orig.length ? '二' : '一'}、巩固练习</h3>`;
+    P.prac.forEach((x, k) => {
+      h += `<div class="pi a"><div class="qn">${k+1}.</div><div class="qb"><p class="ansline">答案：<strong>${tx(x.p.answer)}</strong>${mkHTML(x.a, 'p' + x.j)}</p>${o.detail && x.p.solution ? `<details class="ansdet"><summary>看解析</summary><p class="sol">${tx(x.p.solution)}</p></details>` : ''}</div></div>`;
     });
   }
   return h;
@@ -915,53 +948,80 @@ document.addEventListener('click', async e => {
   b2.innerHTML = rest; b2.insertAdjacentHTML('afterbegin', `<p class="status ${err ? 'err' : 'ok'}" style="margin:0 0 6px">${err ? '有的没画成：' + esc(err) : `画好了 ${ok} 道`}${need.length - ok > 0 && !err ? `，另外 ${need.length - ok} 道模型认为不需要图` : ''}。</p>`);
   if (!printItems().some(needFig)) setTimeout(() => { if (!figBusy) $('#pfigBox').hidden = true; }, 4000);
 });
-/* ---------- 答案卷上批改：全对自动标为已掌握 ---------- */
-const marks = new Map();
-const mkHTML = key => `<span class="mk" data-mk="${key}"><button type="button" data-v="1" class="${marks.get(key) === true ? 'on' : ''}">✓ 对</button><button type="button" data-v="0" class="x ${marks.get(key) === false ? 'on' : ''}">✗ 错</button></span>`;
+/* ---------- 答案卷上批改：点了就保存；全对自动标为已掌握 ---------- */
+const getMark = (it, part) => {
+  if (isDue(it)) return (it.rv || {})[part];
+  if (part === 'r') return (it.rOkAt || 0) > state.sheetStart || it.rOk === false ? it.rOk : undefined;
+  const p = (it.practice || [])[+part.slice(1)]; if (!p) return undefined;
+  return (p.okAt || 0) > state.sheetStart || p.lastOk === false ? p.lastOk : undefined;
+};
+const mkHTML = (it, part) => { const v = getMark(it, part); return `<span class="mk" data-mk="${it.id}:${part}"><button type="button" data-v="1" class="${v === true ? 'on' : ''}">✓ 对</button><button type="button" data-v="0" class="x ${v === false ? 'on' : ''}">✗ 错</button></span>`; };
+function evalMastery(it, wasDue){
+  const prs = it.practice || [];
+  if (wasDue) {
+    const keys = ['r', ...prs.map((p, j) => revP(it, p) ? 'p' + j : null).filter(Boolean)], rv = it.rv || {};
+    if (keys.some(k => rv[k] === false)) return { mastered: false, reviewStage: 0, rv: {}, rOk: rv.r === false ? false : it.rOk, practice: prs.map((p, j) => rv['p' + j] === false ? { ...p, lastOk: false, everWrong: true } : p) };
+    if (keys.every(k => rv[k] === true)) return { masteredAt: Date.now(), reviewStage: (it.reviewStage || 0) + 1, rv: {} };
+    return {};
+  }
+  const all = okR(it) === true && prs.every(p => okP(it, p) === true);
+  if (all && !it.mastered) return masteredPatch();
+  if (!all && it.mastered) return { mastered: false, reviewStage: 0 };
+  return {};
+}
+const sessWrong = new Set();
+async function saveMark(id, part, v){
+  const it = state.all.find(i => i.id === id); if (!it) return;
+  const wasDue = isDue(it), now = Date.now(), cur = getMark(it, part), nv = cur === v ? null : v;
+  let patch;
+  if (wasDue) { const rv = { ...(it.rv || {}) }; if (nv === null) delete rv[part]; else rv[part] = nv; patch = { rv, rvAt: now }; }
+  else if (part === 'r') patch = { rOk: nv === null ? undefined : nv, rOkAt: now };
+  else { const j = +part.slice(1); patch = { practice: (it.practice || []).map((p, k) => k === j ? { ...p, lastOk: nv === null ? undefined : nv, okAt: now, everWrong: p.everWrong || nv === false } : p) }; }
+  Object.assign(patch, evalMastery({ ...it, ...patch }, wasDue));
+  if (part !== 'r' && nv === false) sessWrong.add(id);
+  Object.assign(it, patch, { updatedAt: now });
+  if (idbOK) await idb.put(it).catch(() => {});
+  scheduleGhBackup();
+  document.querySelectorAll(`#preview .mk[data-mk="${id}:${part}"] button`).forEach(x => x.classList.toggle('on', nv !== null && (x.dataset.v === '1') === nv));
+  renderPlist();
+  const m = $('#preview .mkmsg'); if (m) m.textContent = it.mastered && patch.mastered ? ` 「${it.title}」全对了，已标为已掌握。` : patch.reviewStage ? ` 「${it.title}」复习全对。` : '';
+}
 $('#preview').addEventListener('click', async e => {
   const b = e.target.closest('.mk button');
-  if (b) {
-    const key = b.parentElement.dataset.mk, v = b.dataset.v === '1';
-    if (marks.get(key) === v) marks.delete(key); else marks.set(key, v);
-    document.querySelectorAll(`#preview .mk[data-mk="${key}"] button`).forEach(x => x.classList.toggle('on', marks.has(key) && (x.dataset.v === '1') === marks.get(key)));
-    return;
-  }
+  if (b) { const [id, part] = b.parentElement.dataset.mk.split(':'); return saveMark(id, part, b.dataset.v === '1'); }
   const ta = e.target.closest('[data-detall]');
-  if (ta) { const ds = [...document.querySelectorAll('#preview details.ansdet')], open = !ds.every(d => d.open); ds.forEach(d => d.open = open); ta.textContent = open ? '全部收起解析' : '全部展开解析'; return; }
+  if (ta) { const ds = [...document.querySelectorAll('#preview details.ansdet')], open = !ds.every(d => d.open); ds.forEach(d => d.open = open); ta.textContent = open ? '全部收起答案' : '全部展开答案'; return; }
   if (!e.target.closest('[data-mksave]')) return;
-  const items = printItems(); let ok = 0, bad = 0, part = 0; const renew = [];
-  for (const it of items) {
-    const keys = [it.id + ':r', ...(it.practice || []).map((_, j) => it.id + ':p' + j)];
-    const got = keys.filter(k => marks.has(k)); if (!got.length) continue;
-    const right = got.filter(k => marks.get(k)).length, all = got.length === keys.length && right === keys.length;
-    const patch = { checks: [...(it.checks || []), { at: Date.now(), right, total: got.length }].slice(-20),
-      practice: (it.practice || []).map((p, j) => marks.has(it.id + ':p' + j) ? { ...p, lastOk: marks.get(it.id + ':p' + j) } : p) };
-    if (all) { if (!it.mastered) Object.assign(patch, masteredPatch()); else if (isDue(it)) Object.assign(patch, { masteredAt: Date.now(), reviewStage: (it.reviewStage || 0) + 1 }); ok++; }
-    else if (right < got.length) { Object.assign(patch, { mastered: false, reviewStage: 0 }); bad++; } else part++;
-    if (got.some(k => k.includes(':p') && marks.get(k) === false)) renew.push(it.id);
-    await store.update(it.id, patch);
-  }
-  marks.clear(); await renderPrint();
-  const msg = ok + bad + part ? ` 已保存：${ok} 道全对，标为已掌握${bad ? `；${bad} 道还有错，留在未掌握` : ''}${part ? `；${part} 道没批完，先不改` : ''}。` : ' 还没有点任何对错。';
   const say = t => { const m = $('#preview .mkmsg'); if (m) m.textContent = t; };
-  say(msg);
-  if (renew.length) {
-    let n = 0, fail = 0;
-    for (const id of renew) {
-      n++; say(msg + ` 巩固题做错了，正在加一道新的巩固题（${n}/${renew.length}）…`);
-      const it = state.items.find(i => i.id === id); if (!it) continue;
-      try {
-        const wrongQs = (it.practice || []).filter(p => p.lastOk === false);
-        const np = await addPractice(it, wrongQs.length ? wrongQs : it.practice || []);
-        let pr = [...(it.practice || []), np];
-        while (pr.length > 5) { const k = pr.findIndex(p => p.lastOk === true); if (k < 0) break; pr.splice(k, 1); }   // 太多时先去掉已经做对的
-        await store.update(id, { practice: pr });
-      } catch { fail++; }
-    }
-    await renderPrint();
-    say(msg + (fail ? ` 有 ${fail} 道加题失败，可以到错题集里点「换 2 道巩固题」。` : ` 做错的巩固题都保留，另外给 ${renew.length} 道错题各加了 1 道新巩固题，下次打印会一起出现。`));
+  const items = printItems(), done = items.filter(i => i.mastered).length, renew = [...sessWrong].filter(id => items.some(i => i.id === id));
+  for (const it of items) if ((it.rOkAt || 0) > state.sheetStart || (it.practice || []).some(p => (p.okAt || 0) > state.sheetStart)) it.checks = [...(it.checks || []), { at: Date.now(), right: (okR(it) === true ? 1 : 0) + (it.practice || []).filter(p => okP(it, p) === true).length, total: 1 + (it.practice || []).length }].slice(-20);
+  let msg = ` 已保存。${done ? `${done} 道已掌握。` : ''}`;
+  if (!renew.length) { say(msg + '做对的题下次打印就不会再出现。'); state.sheetStart = Date.now(); afterChange(); return; }
+  let n = 0, fail = 0;
+  for (const id of renew) {
+    n++; say(msg + ` 正在给做错的巩固题加新题（${n}/${renew.length}）…`);
+    const it = state.items.find(i => i.id === id); if (!it) continue;
+    try {
+      const wrongQs = (it.practice || []).filter(p => p.lastOk === false);
+      const np = await addPractice(it, wrongQs.length ? wrongQs : it.practice || []);
+      let pr = [...(it.practice || []), np];
+      while (pr.length > 6) { const k = pr.findIndex(p => p.lastOk === true); if (k < 0) break; pr.splice(k, 1); }
+      await store.update(id, { practice: pr });
+    } catch { fail++; }
   }
+  sessWrong.clear(); state.sheetStart = Date.now(); await renderPrint();
+  say(msg + (fail ? ` 有 ${fail} 道加题失败，可以到错题集里点「换 2 道巩固题」。` : ` 做错的巩固题保留，并各加了 1 道新题。做对的题下次不再打印。`));
 });
+function renderPlist(){
+  const doneR = i => i.mastered && (i.reviewStage || 0) >= REVIEW_DAYS.length;
+  const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
+  for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
+  const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}${!i.mastered && leftN(i) && leftN(i) < 1 + (i.practice || []).length ? `<small class="hint"> 还剩 ${leftN(i)} 题</small>` : ''}</span></label>`;
+  $('#plist').innerHTML = (act.length ? act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
+    + (wait.length ? `<details class="pwait"><summary>已掌握 ${wait.length} 道（没到复习时间）</summary>${wait.map(row).join('')}</details>` : '')
+    + (nDone ? `<p class="hint" style="margin:6px 0 0">复习完的 ${nDone} 道已移走</p>` : '')
+    + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
+}
 const popts = () => ({ clean: $('#optClean').checked, photo: $('#optPhoto').checked, space: $('#optSpace').checked, detail: $('#optDetail').checked });
 function renderPrint(){
   const drill = getDrill();
@@ -969,31 +1029,24 @@ function renderPrint(){
   document.querySelectorAll('#psrc [data-src]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.src === printSrc)); if (b.dataset.src === 'drill') b.disabled = !drill; });
   $('#pSelBox').hidden = printSrc !== 'items'; $('#optPhotoRow').hidden = printSrc !== 'items';
   $('#pDrillInfo').hidden = printSrc !== 'drill';
-  $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
+  $('#doPrint').textContent = '打印';
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
   if (printSrc === 'drill') { $('#pfigBox') && ($('#pfigBox').hidden = true);
     $('#pDrillInfo').innerHTML = `<p style="margin:0"><b>${esc(drill.title)}</b></p><p class="hint" style="margin:2px 0 0">${fmtDate(drill.createdAt)} 生成 · ${drill.questions.length} 题 · ${esc((drill.kps || []).join('、'))}</p><p class="hint">要换一套题，去“薄弱点”重新生成。</p>`;
     $('#doPrint').disabled = false;
-    const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? drillQ(drill, popts()) : drillA(drill, popts());
+    const pv = $('#preview'); pv.innerHTML = drillQ(drill, popts());
     return typeset(pv);
   }
   if (!state.printSel) state.printSel = new Set(state.items.filter(i => !i.mastered || isDue(i)).map(i => i.id));
   { const nd = state.items.filter(isDue).length, b = $('#selDue'); b.hidden = !nd; b.textContent = `该复习的 ${nd} 道`; }
-  const doneR = i => i.mastered && (i.reviewStage || 0) >= REVIEW_DAYS.length;
-  const pool = state.items.filter(i => !doneR(i)), act = pool.filter(i => !i.mastered || isDue(i)), wait = pool.filter(i => i.mastered && !isDue(i)), nDone = state.items.length - pool.length;
-  for (const id of [...state.printSel]) if (!pool.some(i => i.id === id)) state.printSel.delete(id);
-  const row = i => `<label><input type="checkbox" data-id="${i.id}" ${state.printSel.has(i.id) ? 'checked' : ''}><span>${esc(i.title)} ${statusChip(i)}</span></label>`;
-  $('#plist').innerHTML = (act.length ? act.map(row).join('') : pool.length ? '<p class="hint">现在没有要练的题，都掌握了。</p>' : '')
-    + (wait.length ? `<details class="pwait"><summary>已掌握 ${wait.length} 道（没到复习时间）</summary>${wait.map(row).join('')}</details>` : '')
-    + (nDone ? `<p class="hint" style="margin:6px 0 0">复习完的 ${nDone} 道已移走</p>` : '')
-    + (!state.items.length ? '<p class="hint">错题集里还没有题目。</p>' : '');
+  renderPlist();
   $('#doPrint').disabled = !state.printSel.size;
-  $('#doPrint').textContent = paperTab === 'q' ? '打印练习卷' : '打印答案卷';
+  $('#doPrint').textContent = '打印';
   document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.paper === paperTab)));
   const items = printItems(), o = popts();
   renderFigBox(items);
   if (o.clean && items.some(i => i.image && !i.imageClean)) ensureClean(items).then(d => { if (d && state.view === 'print') renderPrint(); });
-  const pv = $('#preview'); pv.innerHTML = paperTab === 'q' ? buildQuestions(items, o) : buildAnswers(items, o);
+  const pv = $('#preview'); pv.innerHTML = buildQuestions(items, o);
   return typeset(pv);
 }
 document.querySelectorAll('#psrc [data-src]').forEach(b => b.addEventListener('click', () => { printSrc = b.dataset.src; renderPrint(); }));
@@ -1001,6 +1054,8 @@ document.querySelectorAll('.ptabs [data-paper]').forEach(b => b.addEventListener
 $('#plist').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.printSel.add(id) : state.printSel.delete(id); renderPrint(); });
 $('#optClean').checked = lsGet('cuoti-clean') !== '0';
 $('#optSpace').checked = lsGet('cuoti-space') === '1';
+$('#optRevAll').checked = lsGet('cuoti-revall') === '1';
+$('#optRevAll').addEventListener('change', e => { lsSet('cuoti-revall', e.target.checked ? '1' : '0'); renderPrint(); });
 $('#optSpace').addEventListener('change', e => lsSet('cuoti-space', e.target.checked ? '1' : '0'));
 $('#optClean').addEventListener('change', e => { lsSet('cuoti-clean', e.target.checked ? '1' : '0'); renderPrint(); });
 ['#optPhoto','#optSpace','#optDetail'].forEach(s => $(s).addEventListener('change', renderPrint));
@@ -1011,7 +1066,7 @@ $('#selDue').addEventListener('click', () => { state.printSel = new Set(state.it
 $('#doPrint').addEventListener('click', async () => {
   await renderPrint();
   $('#printRoot').innerHTML = $('#preview').innerHTML;
-  $('#printRoot').querySelectorAll('.mk, .mkbar').forEach(e => e.remove());
+  $('#printRoot').querySelectorAll('.mk, .mkbar, .noprint').forEach(e => e.remove());
   $('#printRoot').querySelectorAll('details').forEach(d => d.open = true);
   window.print();
 });
@@ -1030,7 +1085,7 @@ async function exportPDF(){
     host.innerHTML = $('#preview').innerHTML; document.body.append(host);
     await new Promise(r => setTimeout(r, 50));
     // MathJax 给读屏软件准备的隐藏文字，截图时会叠在公式上变成重影，去掉
-    host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML, .mk, .mkbar').forEach(e => e.remove());
+    host.querySelectorAll('mjx-assistive-mml, .MJX_Assistive_MathML, .mk, .mkbar, .noprint').forEach(e => e.remove());
     host.querySelectorAll('details').forEach(d => d.open = true); host.querySelectorAll('details.ansdet>summary').forEach(e => e.remove());
     // 图形的样式写进 SVG 本身，否则截图时线条会丢
     host.querySelectorAll('svg.fig, svg.fig *').forEach(e => {
@@ -1055,8 +1110,8 @@ async function exportPDF(){
       doc.addImage(c.toDataURL('image/jpeg', .92), 'JPEG', MX, y, w, h);
       y += h + mb;
     }
-    const isQ = printSrc === 'drill' ? paperTab === 'q' : paperTab === 'q';
-    doc.save(`${curSubj}${isQ ? '练习卷' : '参考答案'}_${fmtDate(Date.now())}.pdf`);
+    const isQ = true;
+    doc.save(`${curSubj}${isQ ? '练习' : '参考答案'}_${fmtDate(Date.now())}.pdf`);
   } catch (e) { alert('导出失败：' + (e.message || e)); }
   finally { host && host.remove(); btn.disabled = false; btn.textContent = old; }
 }
@@ -1101,10 +1156,10 @@ async function addExamFiles(files){
     } catch { setEStatus('有一张图片打不开，换成 JPG 或 PNG 再试', true); }
   }
   renderExamPages();
-  if ($('#ecropfirst').checked) for (const i of fresh) await cropPage(i, fresh.length > 1 ? `（${fresh.indexOf(i) + 1}/${fresh.length}）` : '');
+  if ($('#ecropfirst').checked) { let off = 0; for (const [n, i] of fresh.entries()) off += (await cropPage(i + off, fresh.length > 1 ? `（${n + 1}/${fresh.length}）` : '')) || 0; }
   if ($('#eauto').checked && exam.pages.some(p => !p.scanned)) detect();
 }
-document.addEventListener('click', e => { const b = e.target.closest('[data-pcrop]'); if (b) cropPage(+b.dataset.pcrop); });
+document.addEventListener('click', async e => { const b = e.target.closest('[data-pcrop]'); if (!b) return; await cropPage(+b.dataset.pcrop); if ($('#eauto').checked && exam.pages.some(p => !p.scanned)) detect(); });
 function renderExamPages(){
   $('#epages').innerHTML = exam.pages.map((p, i) => `
     <figure class="epage"><img src="${p.thumb}" alt="试卷第${i+1}页"><figcaption>第 ${i+1} 页</figcaption>
@@ -1491,16 +1546,23 @@ $('#cropAll').addEventListener('click', () => cropDlg.close());
 let cropTarget = null, cropRect = null, cropScale = 1, dragStart = null;
 let cropDone = null;
 /* 拍完先框出要识别的部分（不想识别整页时用） */
+let cropBoxes = [], cropAdded = 0;
 function cropPage(i, tag = ''){
   return new Promise(res => {
-    cropDone = res;
+    cropDone = res; cropBoxes = []; cropAdded = 0;
     openCrop({ page: i, pageMode: true, no: '' });
     $('#cropTitle').textContent = '框出错题' + tag;
-    $('#cropHint').textContent = '按住拖动，框住做错的题，框里的题会直接加进来。整张都要就点「用整张」。';
-    $('#cropOk').textContent = '用这块'; $('#cropAll').hidden = false;
+    $('#cropHint').textContent = '按住拖动框住做错的题，可以框好几道，每一框算一道。拖框的边或角能放大缩小，拖框中间能挪动。整张都要就点「用整张」。';
+    cropBtns(); $('#cropAll').hidden = false;
   });
 }
-function finishCrop(){ const d = cropDone; cropDone = null; $('#cropAll').hidden = true; $('#cropHint').textContent = '在图上按住拖动，框住这道题（含图形）。'; d && d(); }
+function cropBtns(){
+  const pm = cropTarget && cropTarget.pageMode;
+  $('#cropUndo').hidden = !(pm && cropBoxes.length);
+  if (pm) { $('#cropOk').textContent = cropBoxes.length > 1 ? `用这 ${cropBoxes.length} 块` : '用这块'; $('#cropOk').disabled = !cropBoxes.length; }
+  else $('#cropOk').textContent = '用这块';
+}
+function finishCrop(){ const d = cropDone; cropDone = null; $('#cropAll').hidden = true; $('#cropUndo').hidden = true; cropBoxes = []; $('#cropHint').textContent = '在图上按住拖动，框住这道题（含图形）。拖框的边或角能调整大小。'; d && d(cropAdded); }
 function openCrop(f){
   cropTarget = f; cropRect = null;
   const img = exam.pages[f.page].img;
@@ -1508,42 +1570,94 @@ function openCrop(f){
   cropScale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight, 1);
   ccv.width = Math.round(img.naturalWidth * cropScale); ccv.height = Math.round(img.naturalHeight * cropScale);
   $('#cropTitle').textContent = `框选${pageLabel(f.page)}第 ${f.no} 题`;
-  drawCrop(); $('#cropOk').disabled = true;
+  drawCrop(); $('#cropOk').disabled = true; cropBtns();
   cropDlg.showModal ? cropDlg.showModal() : cropDlg.setAttribute('open', '');
 }
 function drawCrop(){
   const g = ccv.getContext('2d'), img = exam.pages[cropTarget.page].img;
   g.drawImage(img, 0, 0, ccv.width, ccv.height);
-  if (!cropRect) return;
-  const { x, y, w, h } = cropRect;
-  g.fillStyle = 'rgba(10,14,25,.45)';
-  g.fillRect(0, 0, ccv.width, y); g.fillRect(0, y + h, ccv.width, ccv.height - y - h);
-  g.fillRect(0, y, x, h); g.fillRect(x + w, y, ccv.width - x - w, h);
-  g.strokeStyle = '#C8372D'; g.lineWidth = 2; g.strokeRect(x, y, w, h);
+  const bs = [...(cropTarget.pageMode ? cropBoxes : []), cropRect].filter(Boolean);
+  if (!bs.length) return;
+  g.fillStyle = 'rgba(10,14,25,.45)'; g.beginPath(); g.rect(0, 0, ccv.width, ccv.height);
+  bs.forEach(b => g.rect(b.x, b.y, b.w, b.h)); g.fill('evenodd');
+  bs.forEach((b, k) => {
+    g.strokeStyle = '#C8372D'; g.lineWidth = 2; g.strokeRect(b.x, b.y, b.w, b.h);
+    const hs = Math.max(8, ctol() * .55); g.fillStyle = '#fff';
+    [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].forEach(([cx, cy]) => { g.fillRect(cx - hs / 2, cy - hs / 2, hs, hs); g.strokeRect(cx - hs / 2, cy - hs / 2, hs, hs); });
+    if (cropTarget.pageMode) { g.fillStyle = '#C8372D'; g.fillRect(b.x, b.y, 22, 20); g.fillStyle = '#fff'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(k + 1), b.x + 11, b.y + 10); }
+  });
 }
 const cpos = e => { const r = ccv.getBoundingClientRect(); return { x: (e.clientX - r.left) * ccv.width / r.width, y: (e.clientY - r.top) * ccv.height / r.height }; };
-ccv.addEventListener('pointerdown', e => { ccv.setPointerCapture(e.pointerId); dragStart = cpos(e); cropRect = null; e.preventDefault(); });
+/* 拖动画新框；按住框的边或角可以拉大缩小，按住框中间可以挪动 */
+let dragMode = null, dragBox = null, dragOrig = null;
+const ctol = () => 22 * ccv.width / (ccv.getBoundingClientRect().width || ccv.width);
+function hitBox(p){
+  const list = cropTarget && cropTarget.pageMode ? cropBoxes : (cropRect ? [cropRect] : []), t = ctol();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i];
+    if (p.x < b.x - t || p.x > b.x + b.w + t || p.y < b.y - t || p.y > b.y + b.h + t) continue;
+    let e = '';
+    if (Math.abs(p.y - b.y) < t) e += 'n'; else if (Math.abs(p.y - (b.y + b.h)) < t) e += 's';
+    if (Math.abs(p.x - b.x) < t) e += 'w'; else if (Math.abs(p.x - (b.x + b.w)) < t) e += 'e';
+    if (!e && p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h) e = 'move';
+    if (e) return { b, e };
+  }
+  return null;
+}
+const CUR = { n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', ne: 'nesw-resize', sw: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize', move: 'move' };
+ccv.addEventListener('pointerdown', e => {
+  ccv.setPointerCapture(e.pointerId); const p = cpos(e); e.preventDefault();
+  const h = hitBox(p);
+  if (h) { dragMode = h.e; dragBox = h.b; dragOrig = { ...h.b }; dragStart = p; }
+  else { dragMode = 'new'; dragStart = p; cropRect = null; }
+});
 ccv.addEventListener('pointermove', e => {
-  if (!dragStart) return; const p = cpos(e);
-  cropRect = { x: Math.max(0, Math.min(dragStart.x, p.x)), y: Math.max(0, Math.min(dragStart.y, p.y)), w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+  const p = cpos(e);
+  if (!dragStart) { const h = hitBox(p); ccv.style.cursor = h ? CUR[h.e] : 'crosshair'; return; }
+  if (dragMode === 'new') {
+    cropRect = { x: Math.max(0, Math.min(dragStart.x, p.x)), y: Math.max(0, Math.min(dragStart.y, p.y)), w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+  } else {
+    const dx = p.x - dragStart.x, dy = p.y - dragStart.y, W = ccv.width, H = ccv.height;
+    let { x, y, w, h } = dragOrig;
+    if (dragMode === 'move') { x = Math.min(Math.max(0, x + dx), W - w); y = Math.min(Math.max(0, y + dy), H - h); }
+    else {
+      if (dragMode.includes('w')) { const nx = Math.min(Math.max(0, x + dx), x + w - 16); w += x - nx; x = nx; }
+      if (dragMode.includes('e')) w = Math.min(Math.max(16, w + dx), W - x);
+      if (dragMode.includes('n')) { const ny = Math.min(Math.max(0, y + dy), y + h - 16); h += y - ny; y = ny; }
+      if (dragMode.includes('s')) h = Math.min(Math.max(16, h + dy), H - y);
+    }
+    Object.assign(dragBox, { x, y, w, h });
+  }
   drawCrop();
 });
-ccv.addEventListener('pointerup', () => { dragStart = null; $('#cropOk').disabled = !(cropRect && cropRect.w > 12 && cropRect.h > 12); });
-$('#cropOk').addEventListener('click', () => {
+ccv.addEventListener('pointerup', () => {
+  const wasNew = dragMode === 'new'; dragStart = null; dragMode = null;
+  if (!wasNew) { if (!(cropTarget && cropTarget.pageMode)) $('#cropOk').disabled = !(cropRect && cropRect.w > 12 && cropRect.h > 12); drawCrop(); return; }
+  const ok = cropRect && cropRect.w > 12 && cropRect.h > 12;
+  if (cropTarget && cropTarget.pageMode) { if (ok) cropBoxes.push(cropRect); cropRect = null; drawCrop(); cropBtns(); return; }
+  $('#cropOk').disabled = !ok;
+});
+$('#cropUndo').addEventListener('click', () => { cropBoxes.pop(); drawCrop(); cropBtns(); });
+$('#cropOk').addEventListener('click', async () => {
+  if (cropTarget && cropTarget.pageMode) {   // 每一框变成单独的一页
+    if (!cropBoxes.length) return;
+    const pi = cropTarget.page, img = exam.pages[pi].img, k = 1 / cropScale, pages = [];
+    for (const b of cropBoxes) {
+      const sx = b.x * k, sy = b.y * k, sw = b.w * k, sh = b.h * k, m2 = Math.min(1, 2400 / Math.max(sw, sh));
+      const c2 = document.createElement('canvas'); c2.width = Math.round(sw * m2); c2.height = Math.round(sh * m2);
+      const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.drawImage(img, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
+      const ni = await loadURL(c2.toDataURL('image/jpeg', .9));
+      pages.push({ img: ni, thumb: scale(ni, 300).toDataURL('image/jpeg', .7), cropped: true });
+    }
+    exam.pages.splice(pi, 1, ...pages); cropAdded = pages.length - 1;
+    renderExamPages(); cropDlg.close(); return;
+  }
   if (!cropRect || !cropTarget) return;
-  if (cropTarget.pageMode && (cropRect.w < 12 || cropRect.h < 12)) return;
   const img = exam.pages[cropTarget.page].img, k = 1 / cropScale;
   const sx = cropRect.x * k, sy = cropRect.y * k, sw = cropRect.w * k, sh = cropRect.h * k;
   const m = Math.min(1, 1400 / Math.max(sw, sh));
   const c = document.createElement('canvas'); c.width = Math.round(sw * m); c.height = Math.round(sh * m);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  if (cropTarget.pageMode) {   // 裁整页：换掉这一页的照片
-    const m2 = Math.min(1, 2400 / Math.max(sw, sh)), c2 = document.createElement('canvas'); c2.width = Math.round(sw * m2); c2.height = Math.round(sh * m2);
-    const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.drawImage(img, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
-    const pg = exam.pages[cropTarget.page]; pg.cropped = true; const ni = new Image(); ni.src = c2.toDataURL('image/jpeg', .9);
-    ni.onload = () => { pg.img = ni; pg.thumb = scale(ni, 300).toDataURL('image/jpeg', .7); renderExamPages(); cropDlg.close(); };
-    return;
-  }
   g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
   cropTarget.crop = c.toDataURL('image/jpeg', .82);
   cropDlg.close(); renderExam();
